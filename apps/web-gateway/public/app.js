@@ -83,6 +83,16 @@ function h(tag, attrs = {}, ...children) {
       );
   return node;
 }
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "ui-icon");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("focusable", "false");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `./assets/icons.svg#${name}`);
+  svg.append(use);
+  return svg;
+}
 const money = (value) => {
   try {
     return `${new Intl.NumberFormat("vi-VN").format(BigInt(value ?? "0"))} ₫`;
@@ -131,9 +141,15 @@ const button = (text, action, kind = "secondary", extra = {}) =>
     },
     text,
   );
-function empty(target, title, description) {
+function empty(target, title, description, iconName = "search") {
   target.replaceChildren(
-    h("div", { class: "empty" }, h("strong", {}, title), description),
+    h(
+      "div",
+      { class: "empty" },
+      h("span", { class: "empty-symbol" }, icon(iconName)),
+      h("strong", {}, title),
+      h("p", { class: "empty-description" }, description),
+    ),
   );
 }
 function loading(target, text = "Đang tải dữ liệu…") {
@@ -284,23 +300,36 @@ async function searchStations(more = false) {
         h(
           "article",
           { class: "station-card" },
-          h("div", { class: "station-visual", "aria-hidden": "true" }, "ϟ"),
           h(
             "div",
-            { class: "card-top" },
-            h("h3", {}, station.name),
-            h("span", { class: "distance" }, `${station.distanceKm} km`),
-          ),
-          h("p", {}, station.address),
-          h(
-            "div",
-            { class: "connector-list" },
-            (station.connectorTypes || []).map((type) =>
-              h("span", { class: "tag" }, type),
+            { class: "station-card-body" },
+            h(
+              "div",
+              { class: "card-top" },
+              h(
+                "div",
+                { class: "station-heading" },
+                h("span", { class: "station-symbol" }, icon("station")),
+                h("h3", {}, station.name),
+              ),
+              h("span", { class: "distance" }, `${station.distanceKm} km`),
+            ),
+            h(
+              "p",
+              { class: "station-address" },
+              icon("pin"),
+              h("span", {}, station.address),
+            ),
+            h(
+              "div",
+              { class: "connector-list" },
+              (station.connectorTypes || []).map((type) =>
+                h("span", { class: "tag" }, icon("plug"), type),
+              ),
             ),
           ),
           h(
-            "div",
+            "footer",
             { class: "price-row" },
             h(
               "span",
@@ -309,9 +338,9 @@ async function searchStations(more = false) {
               h("small", {}, " / kWh"),
             ),
             button(
-              "Chọn cổng →",
+              "Chọn cổng",
               () => viewStation(station.stationId),
-              "secondary small",
+              "primary small",
             ),
           ),
         ),
@@ -328,7 +357,8 @@ async function searchStations(more = false) {
     $("#station-count").textContent =
       target.querySelectorAll(".station-card").length;
   } catch (error) {
-    if (!more) empty(target, "Chưa thể tải trạm sạc", errorMessage(error));
+    if (!more)
+      empty(target, "Chưa thể tải trạm sạc", errorMessage(error), "warning");
     showError(error);
   }
 }
@@ -416,6 +446,11 @@ function bookingCard(booking, operator = false) {
     "article",
     { class: "booking-card" },
     h(
+      "span",
+      { class: "booking-symbol" },
+      icon(operator ? "receipt" : "calendar"),
+    ),
+    h(
       "div",
       { class: "booking-main" },
       h("span", { class: "code" }, booking.bookingCode || booking.bookingId),
@@ -423,7 +458,12 @@ function bookingCard(booking, operator = false) {
       h(
         "p",
         { class: "booking-meta" },
-        `${booking.portLabel || booking.portId || "Cổng sạc"} · ${time(booking.startAt)} → ${time(booking.endAt)}`,
+        booking.portLabel || booking.portId || "Cổng sạc",
+      ),
+      h(
+        "p",
+        { class: "booking-meta" },
+        `${time(booking.startAt)} → ${time(booking.endAt)}`,
       ),
       booking.cancellationReason
         ? h(
@@ -474,11 +514,13 @@ async function loadBookings(more = false) {
         target,
         "Chưa có lượt đặt",
         "Chọn “Tìm trạm sạc” để đặt cổng đầu tiên cho hành trình của bạn.",
+        "calendar",
       );
     state.bookingCursor = data.nextCursor;
     $("#more-bookings").hidden = !data.nextCursor;
   } catch (error) {
-    if (!more) empty(target, "Chưa thể tải lượt đặt", errorMessage(error));
+    if (!more)
+      empty(target, "Chưa thể tải lượt đặt", errorMessage(error), "warning");
     showError(error);
   }
 }
@@ -883,7 +925,7 @@ async function renderInvoice(target, view, canPay = false, suppliedAttempts) {
   if (attempts.length)
     target.append(
       h("h3", { class: "dialog-section" }, "Các lần thanh toán"),
-      attempts.map((attempt) =>
+      ...attempts.map((attempt) =>
         h(
           "div",
           { class: "attempt" },
@@ -917,17 +959,42 @@ async function loadOperator() {
       target.append(
         h(
           "article",
-          { class: "station-card" },
-          h("span", { class: "eyebrow teal" }, "GIÁ HIỆN HÀNH"),
-          h("h3", {}, station.name),
+          { class: "station-card tariff-card" },
           h(
             "div",
-            { class: "operator-price" },
-            money(station.priceVndPerKwh),
-            h("small", {}, " / kWh"),
+            { class: "station-card-body" },
+            h(
+              "div",
+              { class: "station-heading" },
+              h("span", { class: "station-symbol" }, icon("station")),
+              h("h3", {}, station.name),
+            ),
+            h(
+              "p",
+              { class: "tariff-meta" },
+              `Hiệu lực: ${time(station.effectiveAt)}`,
+            ),
           ),
-          h("p", {}, `Hiệu lực: ${time(station.effectiveAt)}`),
-          button("Cập nhật đơn giá", () => editTariff(station), "primary"),
+          h(
+            "footer",
+            { class: "price-row" },
+            h(
+              "div",
+              {},
+              h("span", { class: "tariff-meta" }, "Giá hiện hành"),
+              h(
+                "div",
+                { class: "operator-price" },
+                money(station.priceVndPerKwh),
+                h("small", {}, " / kWh"),
+              ),
+            ),
+            button(
+              "Cập nhật đơn giá",
+              () => editTariff(station),
+              "primary small",
+            ),
+          ),
         ),
       );
     }
@@ -937,9 +1004,10 @@ async function loadOperator() {
         target,
         "Chưa có trạm được cấp quyền",
         "Tài khoản hiện chưa được phân công quản lý trạm nào.",
+        "station",
       );
   } catch (error) {
-    empty(target, "Chưa thể tải trạm quản lý", errorMessage(error));
+    empty(target, "Chưa thể tải trạm quản lý", errorMessage(error), "warning");
     showError(error);
   }
 }
@@ -1032,11 +1100,18 @@ async function loadSales(more = false) {
         target,
         "Không có giao dịch phù hợp",
         "Thử thay đổi trạm, khoảng ngày hoặc trạng thái lọc.",
+        "receipt",
       );
     state.salesCursor = result.nextCursor;
     $("#more-sales").hidden = !result.nextCursor;
   } catch (error) {
-    if (!more) empty(target, "Chưa thể tra cứu giao dịch", errorMessage(error));
+    if (!more)
+      empty(
+        target,
+        "Chưa thể tra cứu giao dịch",
+        errorMessage(error),
+        "warning",
+      );
     showError(error);
   }
 }
