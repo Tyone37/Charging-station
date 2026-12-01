@@ -15,3 +15,16 @@
 3. Ghép lập phiếu, thanh toán mô phỏng và tra cứu quản lý trên cùng giao dịch. Chạy lại CR-01 đến CR-08 theo bản phân công chính trước PR bàn giao. Giữ các ca đặt trùng, phản hồi muộn và gửi lặp thanh toán. Ghi commit, dữ liệu thử, kết quả thực tế và mã giao dịch khi có.
 
 Mỗi người tách việc thành PR nhỏ. Ghi rõ PR hoặc hợp đồng mình đang chờ. Tú điều phối ghép trên `develop` và chuẩn bị PR sang `main` khi bản tích hợp chạy được từ một lượt clone mới.
+## Nhánh chức năng P1
+
+Các nhánh sau cùng bắt đầu từ bản P1 đã ghép và kiểm thử. Thành viên lấy nhánh của mình để tiếp tục chỉnh sửa phần được giao và mở PR vào develop.
+
+| Nhánh | Chủ phần | Phạm vi |
+| --- | --- | --- |
+| feature/identity-gateway | Nguyễn Thanh Tú | Tài khoản, Gateway, khung giao diện và tích hợp |
+| feature/stations-tariffs-simulator-b | Nguyễn Thành Toàn | Trạm mẫu, cổng, giá và nguồn thiết bị B |
+| feature/bookings | Hồ Thế Nguyên | Đặt chỗ, hủy, hết hạn và lịch sử |
+| feature/charging-registry-simulator-a | Võ Trọng Tín | Phiên sạc, nguồn A, Registry và giao việc lập phiếu |
+| feature/billing-payments-sales | Nguyễn Minh Toàn | Phiếu, thanh toán, worker xác minh và tra cứu quản lý |
+
+Ba phần trạm, đặt chỗ và phiên sạc cùng nằm trong services/operations và dùng chung giao dịch MySQL. Khi đổi migration hoặc trạng thái, báo hai chủ phần còn lại và cập nhật kiểm thử liên quan trong cùng PR.

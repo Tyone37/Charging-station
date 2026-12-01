@@ -1,4 +1,15 @@
 name: charging-station
+x-common: &common
+  INTERNAL_KEY: ${INTERNAL_KEY:?Copy .env.example to .env}
+  REGISTRY_URL: http://registry:8082
+  CHARGER_A_KEY: ${CHARGER_A_KEY:?Missing CHARGER_A_KEY}
+  CHARGER_B_KEY: ${CHARGER_B_KEY:?Missing CHARGER_B_KEY}
+  PAYMENT_KEY: ${PAYMENT_KEY:?Missing PAYMENT_KEY}
+x-node-health: &node-health
+  interval: 5s
+  timeout: 4s
+  retries: 30
+  start_period: 10s
 services:
   mysql:
     image: mysql:8.4
@@ -10,9 +21,144 @@ services:
       - mysql-data:/var/lib/mysql
       - ./db/bootstrap.sql:/docker-entrypoint-initdb.d/01-bootstrap.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysql --protocol=TCP -h 127.0.0.1 -uroot -e 'SELECT 1'"]
+      test:
+        [
+          "CMD-SHELL",
+          'MYSQL_PWD="$$MYSQL_ROOT_PASSWORD" mysql --protocol=TCP -h 127.0.0.1 -uroot -e ''SELECT 1''',
+        ]
       interval: 5s
       timeout: 5s
-      retries: 24
+      retries: 30
+
+  registry:
+    build: ./services/registry
+    environment:
+      <<: *common
+      PORT: 8082
+
+  identity:
+    build: ./services/identity
+    environment:
+      <<: *common
+      PORT: 3001
+      BASE_URL: http://identity:3001
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: identity
+      DB_USER: identity_app
+      DB_PASSWORD: local_identity_only
+      DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
+    depends_on:
+      mysql: { condition: service_healthy }
+      registry: { condition: service_started }
+    healthcheck:
+      <<: *node-health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+
+  operations:
+    build: ./services/operations
+    environment:
+      <<: *common
+      PORT: 3002
+      BASE_URL: http://operations:3002
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: operations
+      DB_USER: operations_app
+      DB_PASSWORD: local_operations_only
+      CHARGER_A_URL: http://chargers-a:4001
+      CHARGER_B_URL: http://chargers-b:4002
+    depends_on:
+      mysql: { condition: service_healthy }
+      registry: { condition: service_started }
+    healthcheck:
+      <<: *node-health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+
+  billing:
+    build: ./services/billing
+    environment:
+      <<: *common
+      PORT: 8081
+      BASE_URL: http://billing:8081
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_NAME: billing
+      DB_USER: billing_app
+      DB_PASSWORD: local_billing_only
+      PAYMENT_URL: http://payment:4003
+    depends_on:
+      mysql: { condition: service_healthy }
+      registry: { condition: service_started }
+
+  gateway:
+    build: ./apps/web-gateway
+    environment:
+      <<: *common
+      PORT: 3000
+      PUBLIC_ORIGIN: http://localhost:${WEB_PORT:-3000}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    depends_on:
+      identity: { condition: service_healthy }
+      operations: { condition: service_healthy }
+      billing: { condition: service_started }
+    healthcheck:
+      <<: *node-health
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+
+  chargers-a:
+    build: ./simulators
+    environment:
+      <<: *common
+      SOURCE_ID: charger-a
+      SOURCE_KEY: ${CHARGER_A_KEY}
+      PORT: 4001
+      CALLBACK_URL: http://operations:3002
+      SIM_SPEED: ${SIM_SPEED:-1}
+    volumes:
+      - charger-a-data:/data
+  chargers-b:
+    build: ./simulators
+    environment:
+      <<: *common
+      SOURCE_ID: charger-b
+      SOURCE_KEY: ${CHARGER_B_KEY}
+      PORT: 4002
+      CALLBACK_URL: http://operations:3002
+      SIM_SPEED: ${SIM_SPEED:-1}
+    volumes:
+      - charger-b-data:/data
+  payment:
+    build: ./simulators
+    environment:
+      <<: *common
+      SOURCE_ID: payment
+      SOURCE_KEY: ${PAYMENT_KEY}
+      PORT: 4003
+      CALLBACK_URL: http://billing:8081
+    volumes:
+      - payment-data:/data
 volumes:
   mysql-data:
+  charger-a-data:
+  charger-b-data:
+  payment-data:

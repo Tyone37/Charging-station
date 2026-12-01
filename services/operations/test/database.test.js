@@ -1,0 +1,823 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { createPool, migrate, rows, one } from "../src/db.js";
+import { Operations } from "../src/operations.js";
+import { DeviceEvents } from "../src/events.js";
+import { Workers } from "../src/workers.js";
+import { iso, sqlTime } from "../src/domain.js";
+
+test(
+  "MySQL transaction, race and delayed evidence regressions",
+  { skip: process.env.OPS_TEST_DB !== "1" },
+  async (t) => {
+    const pool = createPool();
+    await migrate(pool);
+    const prefix = `test-${randomUUID().slice(0, 8)}`,
+      stationId = `${prefix}-station`,
+      ports = [`${prefix}-a`, `${prefix}-b`];
+    let clock = Math.ceil(Date.now() / 1800000) * 1800000 - 60000;
+    const start = clock + 60000,
+      end = start + 3600000;
+    const ops = new Operations(pool, { now: () => clock }),
+      events = new DeviceEvents(ops);
+    // The fixture clock advances past expiry. Restrict deadline scans so a
+    // concurrently running manual demo retains its own bookings.
+    const scopedPool = {
+      getConnection: () => pool.getConnection(),
+      execute: (sql, args = []) => {
+        if (
+          sql.startsWith(
+            "SELECT session_id FROM charging_session WHERE open_customer",
+          )
+        ) {
+          sql = sql.replace(
+            "WHERE open_customer",
+            "WHERE station_id=? AND open_customer",
+          );
+          args = [stationId, ...args];
+        }
+        if (
+          sql.startsWith(
+            "SELECT booking_id FROM booking WHERE status='CONFIRMED'",
+          )
+        ) {
+          sql = sql.replace(
+            "WHERE status='CONFIRMED'",
+            "WHERE station_id=? AND status='CONFIRMED'",
+          );
+          args = [stationId, ...args];
+        }
+        return pool.execute(sql, args);
+      },
+    };
+    const scopedOps = Object.assign(Object.create(ops), { pool: scopedPool });
+    const customer = (n) => ({
+        id: `${prefix}-customer-${n}`,
+        role: "CUSTOMER",
+      }),
+      manager = { id: `${prefix}-manager`, role: "MANAGER" };
+    const body = (port = ports[0], a = start, b = end) => ({
+      portId: port,
+      startAt: iso(a),
+      endAt: iso(b),
+    });
+    await rows(pool, "INSERT INTO station VALUES (?,?,?,?,?,?,?)", [
+      stationId,
+      "Test",
+      "Test",
+      10,
+      106,
+      "AVAILABLE",
+      1,
+    ]);
+    for (let day = 0; day < 7; day++)
+      await rows(pool, "INSERT INTO opening_window VALUES (?,?,0,1440)", [
+        stationId,
+        day,
+      ]);
+    await rows(pool, "INSERT INTO station_grant VALUES (?,?)", [
+      manager.id,
+      stationId,
+    ]);
+    for (let i = 0; i < 2; i++)
+      await rows(
+        pool,
+        "INSERT INTO port(port_id,station_id,label,connector_type,rated_power_w,source_id,device_id) VALUES (?,?,?,?,?,?,?)",
+        [
+          ports[i],
+          stationId,
+          `Port ${i}`,
+          "Type2",
+          "7200",
+          i ? "charger-b" : "charger-a",
+          `${prefix}-device-${i}`,
+        ],
+      );
+    await rows(pool, "INSERT INTO tariff VALUES (?,?,?,?,?)", [
+      `${prefix}-tariff`,
+      stationId,
+      "3500",
+      sqlTime(start - 86400000),
+      "seed",
+    ]);
+    t.after(async () => {
+      const bookings = await rows(
+        pool,
+        "SELECT booking_id FROM booking WHERE station_id=?",
+        [stationId],
+      );
+      const sessions = await rows(
+        pool,
+        "SELECT session_id FROM charging_session WHERE station_id=?",
+        [stationId],
+      );
+      for (const s of sessions) {
+        const commands = await rows(
+          pool,
+          "SELECT command_id FROM device_command WHERE session_id=?",
+          [s.session_id],
+        );
+        for (const c of commands)
+          await rows(pool, "DELETE FROM outbox WHERE aggregate_id=?", [
+            c.command_id,
+          ]);
+        for (const table of ["port_hold", "meter_reading", "device_command"])
+          await rows(pool, `DELETE FROM ${table} WHERE session_id=?`, [
+            s.session_id,
+          ]);
+        await rows(pool, "DELETE FROM outbox WHERE aggregate_id=?", [
+          s.session_id,
+        ]);
+      }
+      await rows(pool, "DELETE FROM charging_session WHERE station_id=?", [
+        stationId,
+      ]);
+      for (const b of bookings)
+        await rows(pool, "DELETE FROM booking_slot WHERE booking_id=?", [
+          b.booking_id,
+        ]);
+      await rows(pool, "DELETE FROM booking WHERE station_id=?", [stationId]);
+      for (const table of ["station_grant", "opening_window", "tariff", "port"])
+        await rows(pool, `DELETE FROM ${table} WHERE station_id=?`, [
+          stationId,
+        ]);
+      await rows(pool, "DELETE FROM station WHERE station_id=?", [stationId]);
+      await rows(pool, "DELETE FROM device_event WHERE event_id LIKE ?", [
+        `${prefix}%`,
+      ]);
+      await rows(pool, "DELETE FROM request_receipt WHERE actor LIKE ?", [
+        `${prefix}%`,
+      ]);
+      await rows(pool, "DELETE FROM customer_guard WHERE customer_id LIKE ?", [
+        `${prefix}%`,
+      ]);
+      await pool.end();
+    });
+    let serial = 0;
+    const event = (s, patch) => ({
+      eventId: `${prefix}-event-${++serial}`,
+      deviceId: `${prefix}-device-0`,
+      portId: ports[0],
+      sessionId: s,
+      occurredAt: iso(clock),
+      ...patch,
+    });
+    const commandOf = async (s, kind) =>
+      (
+        await one(
+          pool,
+          "SELECT command_id FROM device_command WHERE session_id=? AND kind=?",
+          [s, kind],
+        )
+      ).command_id;
+
+    await t.test(
+      "concurrent retries with the same key return one committed receipt",
+      async () => {
+        const outcomes = await Promise.allSettled([
+          ops.createBooking(customer(12), "concurrent-key", body(ports[1])),
+          ops.createBooking(customer(12), "concurrent-key", body(ports[1])),
+        ]);
+        assert.equal(
+          outcomes.filter((result) => result.status === "fulfilled").length,
+          2,
+        );
+        assert.deepEqual(outcomes[0].value, outcomes[1].value);
+        await ops.cancel(
+          customer(12),
+          outcomes[0].value.body.bookingId,
+          "cancel",
+          {},
+        );
+      },
+    );
+
+    await t.test(
+      "parallel requests cannot double-book port or customer; all slots roll back",
+      async () => {
+        const settled = await Promise.allSettled([
+          ops.createBooking(customer(1), "race-a", body()),
+          ops.createBooking(customer(2), "race-b", body()),
+        ]);
+        assert.equal(settled.filter((x) => x.status === "fulfilled").length, 1);
+        assert.equal(
+          settled.find((x) => x.status === "rejected").reason.code,
+          "SLOT_CONFLICT",
+        );
+        const winner = settled.find((x) => x.status === "fulfilled").value.body;
+        const saved = await one(
+          pool,
+          "SELECT * FROM booking WHERE booking_id=?",
+          [winner.bookingId],
+        );
+        assert.equal(
+          (
+            await rows(pool, "SELECT * FROM booking_slot WHERE port_id=?", [
+              ports[0],
+            ])
+          ).length,
+          2,
+        );
+        await assert.rejects(
+          () =>
+            ops.createBooking(
+              { id: saved.customer_id, role: "CUSTOMER" },
+              "customer-conflict",
+              body(ports[1]),
+            ),
+          { code: "SLOT_CONFLICT" },
+        );
+        assert.equal(
+          (
+            await rows(pool, "SELECT * FROM booking_slot WHERE port_id=?", [
+              ports[1],
+            ])
+          ).length,
+          0,
+        );
+        await ops.cancel(
+          { id: saved.customer_id, role: "CUSTOMER" },
+          winner.bookingId,
+          "cancel",
+          {},
+        );
+      },
+    );
+    await t.test(
+      "committed idempotency receipt survives new service instance and checks ownership",
+      async () => {
+        const a = await ops.createBooking(customer(3), "stable", body());
+        const restarted = new Operations(pool, { now: () => clock });
+        assert.deepEqual(
+          await restarted.createBooking(customer(3), "stable", body()),
+          a,
+        );
+        await assert.rejects(
+          () => ops.createBooking(customer(3), "stable", body(ports[1])),
+          { code: "KEY_REUSED" },
+        );
+        await assert.rejects(
+          () => ops.cancel(customer(4), a.body.bookingId, "cancel", {}),
+          { code: "NOT_FOUND" },
+        );
+        await ops.cancel(customer(3), a.body.bookingId, "cancel", {});
+      },
+    );
+    let booking, session;
+    await t.test(
+      "START serializes tariff update and captures exactly the accepted version",
+      async () => {
+        booking = (await ops.createBooking(customer(5), "book", body())).body;
+        clock = start + 1000;
+        const quote = await ops.startQuote(customer(5), booking.bookingId);
+        const race = await Promise.allSettled([
+          ops.start(customer(5), booking.bookingId, "start", {
+            acceptedTariffVersion: quote.tariffVersion,
+          }),
+          ops.tariff(manager, stationId, "price", {
+            priceVndPerKwh: "5000",
+            expectedRevision: 1,
+          }),
+        ]);
+        assert.equal(race[1].status, "fulfilled");
+        if (race[0].status === "fulfilled") {
+          session = race[0].value.body;
+          assert.equal(
+            (await ops.sessionDetail(customer(5), session.sessionId))
+              .priceVndPerKwh,
+            "3500",
+          );
+        } else {
+          assert.equal(race[0].reason.code, "PRICE_CHANGED");
+          const updated = await ops.startQuote(customer(5), booking.bookingId);
+          session = (
+            await ops.start(
+              customer(5),
+              booking.bookingId,
+              "start-after-change",
+              { acceptedTariffVersion: updated.tariffVersion },
+            )
+          ).body;
+          assert.equal(
+            (await ops.sessionDetail(customer(5), session.sessionId))
+              .priceVndPerKwh,
+            "5000",
+          );
+        }
+        await assert.rejects(
+          () =>
+            ops.createBooking(
+              customer(5),
+              "active",
+              body(ports[1], end, end + 1800000),
+            ),
+          { code: "ACTIVE_SESSION" },
+        );
+        await assert.rejects(
+          () => ops.sessionDetail(customer(6), session.sessionId),
+          { code: "NOT_FOUND" },
+        );
+      },
+    );
+    let startedEvent;
+    await t.test(
+      "source binding, event idempotency and meter reordering are checked",
+      async () => {
+        startedEvent = event(session.sessionId, {
+          eventType: "START_RESULT",
+          commandId: session.commandId,
+          outcome: "SUCCEEDED",
+          didEnergize: true,
+          connectorOccupied: true,
+          energyWh: "0",
+        });
+        await assert.rejects(() => events.process("charger-b", startedEvent), {
+          code: "SOURCE_BINDING_MISMATCH",
+        });
+        assert.equal(
+          (await events.process("charger-a", startedEvent)).status,
+          200,
+        );
+        assert.equal(
+          (await events.process("charger-a", startedEvent)).status,
+          200,
+        );
+        clock += 10000;
+        assert.equal(
+          (
+            await events.process(
+              "charger-a",
+              event(session.sessionId, {
+                eventType: "METER",
+                sequence: 2,
+                energyWh: "10",
+                powerW: "3600",
+              }),
+            )
+          ).status,
+          200,
+        );
+        const latest = clock;
+        assert.equal(
+          (
+            await events.process(
+              "charger-a",
+              event(session.sessionId, {
+                eventType: "METER",
+                sequence: 1,
+                energyWh: "5",
+                powerW: "3600",
+                occurredAt: iso(clock - 5000),
+              }),
+            )
+          ).status,
+          200,
+        );
+        assert.equal(
+          (await ops.sessionDetail(customer(5), session.sessionId)).energyWh,
+          "10",
+        );
+        clock = latest;
+      },
+    );
+    await t.test(
+      "stop and early handover retain port until delayed final reading; creates one durable snapshot",
+      async () => {
+        const stopped = (
+          await ops.stop(customer(5), session.sessionId, "stop", {})
+        ).body;
+        clock += 10000;
+        const result = event(session.sessionId, {
+          eventType: "STOP_RESULT",
+          commandId: stopped.commandId,
+          outcome: "SUCCEEDED",
+          didEnergize: true,
+          connectorOccupied: true,
+        });
+        assert.equal((await events.process("charger-a", result)).status, 200);
+        assert.equal(
+          (await ops.sessionDetail(customer(5), session.sessionId)).status,
+          "VERIFY_PENDING",
+        );
+        const handover = event(session.sessionId, {
+          eventType: "HANDOVER",
+          connectorOccupied: false,
+        });
+        assert.equal((await events.process("charger-a", handover)).status, 200);
+        assert.ok(
+          await one(pool, "SELECT * FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+        );
+        assert.equal(
+          (
+            await rows(
+              pool,
+              "SELECT * FROM outbox WHERE kind='SessionFinalized.v1' AND aggregate_id=?",
+              [session.sessionId],
+            )
+          ).length,
+          0,
+        );
+        const final = event(session.sessionId, {
+          eventType: "METER",
+          sequence: 3,
+          energyWh: "20",
+          powerW: "0",
+          final: true,
+        });
+        assert.equal((await events.process("charger-a", final)).status, 200);
+        assert.equal(
+          (await ops.sessionDetail(customer(5), session.sessionId)).status,
+          "COMPLETED",
+        );
+        assert.equal(
+          await one(pool, "SELECT * FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+          undefined,
+        );
+        assert.equal(
+          (await ops.bookingDetail(customer(5), booking.bookingId)).status,
+          "COMPLETED",
+        );
+        const snapshot = await one(
+          pool,
+          "SELECT * FROM outbox WHERE kind='SessionFinalized.v1' AND aggregate_id=?",
+          [session.sessionId],
+        );
+        assert.ok(snapshot);
+        await events.process("charger-a", result);
+        await events.process("charger-a", final);
+        assert.equal(
+          (
+            await rows(
+              pool,
+              "SELECT * FROM outbox WHERE kind='SessionFinalized.v1' AND aggregate_id=?",
+              [session.sessionId],
+            )
+          ).length,
+          1,
+        );
+      },
+    );
+    await t.test(
+      "expired worker lease is recoverable with stable immutable payload",
+      async () => {
+        const work = await one(
+          pool,
+          "SELECT * FROM outbox WHERE kind='SessionFinalized.v1' AND aggregate_id=?",
+          [session.sessionId],
+        );
+        await rows(
+          pool,
+          "UPDATE outbox SET status='LEASED',lease_token='crashed',lease_until=?,next_attempt_at='1970-01-01 00:00:00' WHERE outbox_id=?",
+          [sqlTime(clock - 1000), work.outbox_id],
+        );
+        const workers = new Workers(scopedOps, events, {
+          env: { INTERNAL_KEY: "k".repeat(32) },
+        });
+        const claimed = await workers.claim();
+        assert.ok(claimed);
+        assert.equal(claimed.outbox_id, work.outbox_id);
+        assert.notEqual(claimed.lease_token, "crashed");
+        assert.equal(claimed.payload.sessionId, session.sessionId);
+        assert.equal(claimed.payload.energyWh, "20");
+        await workers.complete(
+          { ...claimed, lease_token: "crashed" },
+          "DELIVERED",
+        );
+        assert.equal(
+          (
+            await one(pool, "SELECT status FROM outbox WHERE outbox_id=?", [
+              work.outbox_id,
+            ])
+          ).status,
+          "LEASED",
+        );
+        await workers.complete(claimed, "DELIVERED");
+      },
+    );
+    await t.test(
+      "adjacent slots are valid; authorized manager scope is enforced",
+      async () => {
+        clock = start - 60000;
+        const first = (
+          await ops.createBooking(
+            customer(7),
+            "adjacent-1",
+            body(ports[0], start, start + 1800000),
+          )
+        ).body;
+        const second = (
+          await ops.createBooking(
+            customer(7),
+            "adjacent-2",
+            body(ports[0], start + 1800000, end),
+          )
+        ).body;
+        assert.equal(
+          (await ops.saleDetail(manager, first.bookingId)).booking.bookingId,
+          first.bookingId,
+        );
+        await assert.rejects(
+          () =>
+            ops.saleDetail(
+              { id: `${prefix}-other-manager`, role: "MANAGER" },
+              first.bookingId,
+            ),
+          { code: "NOT_FOUND" },
+        );
+        await ops.cancel(customer(7), first.bookingId, "cancel-1", {});
+        await ops.cancel(customer(7), second.bookingId, "cancel-2", {});
+      },
+    );
+    await t.test(
+      "failed START releases only on negative energy and occupancy proof, then allows a new quoted attempt",
+      async () => {
+        clock = start - 60000;
+        const b = (await ops.createBooking(customer(8), "book", body())).body;
+        clock = start + 1000;
+        const quote = await ops.startQuote(customer(8), b.bookingId);
+        const first = (
+          await ops.start(customer(8), b.bookingId, "first", {
+            acceptedTariffVersion: quote.tariffVersion,
+          })
+        ).body;
+        const failed = event(first.sessionId, {
+          eventType: "START_RESULT",
+          commandId: first.commandId,
+          outcome: "FAILED",
+          didEnergize: false,
+          connectorOccupied: true,
+        });
+        await events.process("charger-a", failed);
+        assert.equal(
+          (await ops.sessionDetail(customer(8), first.sessionId)).status,
+          "VERIFY_PENDING",
+        );
+        assert.ok(
+          await one(pool, "SELECT 1 FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+        );
+        await assert.rejects(
+          () =>
+            ops.start(customer(8), b.bookingId, "blocked", {
+              acceptedTariffVersion: quote.tariffVersion,
+            }),
+          { code: "ACTIVE_SESSION" },
+        );
+        await events.process(
+          "charger-a",
+          event(first.sessionId, {
+            eventType: "HANDOVER",
+            connectorOccupied: false,
+          }),
+        );
+        assert.equal(
+          (await ops.sessionDetail(customer(8), first.sessionId)).status,
+          "START_FAILED",
+        );
+        assert.equal(
+          await one(pool, "SELECT 1 FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+          undefined,
+        );
+        const second = (
+          await ops.start(customer(8), b.bookingId, "second", {
+            acceptedTariffVersion: quote.tariffVersion,
+          })
+        ).body;
+        assert.notEqual(second.sessionId, first.sessionId);
+        await events.process(
+          "charger-a",
+          event(second.sessionId, {
+            eventType: "START_RESULT",
+            commandId: second.commandId,
+            outcome: "FAILED",
+            didEnergize: false,
+            connectorOccupied: false,
+          }),
+        );
+        await ops.cancel(customer(8), b.bookingId, "cancel", {});
+      },
+    );
+    await t.test(
+      "uncertain START stays occupied after deadline and booking expiry",
+      async () => {
+        clock = start - 60000;
+        const b = (await ops.createBooking(customer(9), "book", body())).body;
+        clock = start + 1000;
+        const quote = await ops.startQuote(customer(9), b.bookingId);
+        const s = (
+          await ops.start(customer(9), b.bookingId, "start", {
+            acceptedTariffVersion: quote.tariffVersion,
+          })
+        ).body;
+        clock = end + 1000;
+        const workers = new Workers(scopedOps, events, {
+          env: { INTERNAL_KEY: "k".repeat(32) },
+        });
+        await workers.deadlines();
+        assert.equal(
+          (await ops.sessionDetail(customer(9), s.sessionId)).status,
+          "VERIFY_PENDING",
+        );
+        assert.equal(
+          (await ops.bookingDetail(customer(9), b.bookingId)).status,
+          "CONFIRMED",
+        );
+        assert.ok(
+          await one(pool, "SELECT 1 FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+        );
+        assert.equal(
+          (
+            await rows(pool, "SELECT * FROM booking_slot WHERE booking_id=?", [
+              b.bookingId,
+            ])
+          ).length,
+          2,
+        );
+        const lateFailure = event(s.sessionId, {
+          eventType: "START_RESULT",
+          commandId: s.commandId,
+          outcome: "FAILED",
+          didEnergize: false,
+          connectorOccupied: false,
+          occurredAt: iso(start + 1000),
+        });
+        await events.process("charger-a", lateFailure);
+        assert.equal(
+          (await ops.bookingDetail(customer(9), b.bookingId)).status,
+          "EXPIRED",
+        );
+        assert.equal(
+          await one(pool, "SELECT 1 FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+          undefined,
+        );
+      },
+    );
+    await t.test(
+      "changed logical event cannot overwrite verified final energy",
+      async () => {
+        const altered = { ...startedEvent, energyWh: "99" };
+        assert.equal((await events.process("charger-a", altered)).status, 409);
+        const current = await ops.sessionDetail(customer(5), session.sessionId);
+        assert.equal(current.energyWh, "20");
+        assert.equal(current.status, "COMPLETED");
+        assert.equal(current.needsReview, true);
+        const snapshot = await one(
+          pool,
+          "SELECT payload FROM outbox WHERE kind='SessionFinalized.v1' AND aggregate_id=?",
+          [session.sessionId],
+        );
+        assert.equal(
+          (typeof snapshot.payload === "string"
+            ? JSON.parse(snapshot.payload)
+            : snapshot.payload
+          ).energyWh,
+          "20",
+        );
+      },
+    );
+    await t.test(
+      "handover before verified stop cannot release port; later valid handover can",
+      async () => {
+        clock = start - 60000;
+        const b = (await ops.createBooking(customer(10), "book", body())).body;
+        clock = start + 1000;
+        const quote = await ops.startQuote(customer(10), b.bookingId);
+        const s = (
+          await ops.start(customer(10), b.bookingId, "start", {
+            acceptedTariffVersion: quote.tariffVersion,
+          })
+        ).body;
+        await events.process(
+          "charger-a",
+          event(s.sessionId, {
+            eventType: "START_RESULT",
+            commandId: s.commandId,
+            outcome: "SUCCEEDED",
+            didEnergize: true,
+            connectorOccupied: true,
+            energyWh: "0",
+          }),
+        );
+        clock += 10000;
+        await events.process(
+          "charger-a",
+          event(s.sessionId, {
+            eventType: "HANDOVER",
+            connectorOccupied: false,
+          }),
+        );
+        const stop = (await ops.stop(customer(10), s.sessionId, "stop", {}))
+          .body;
+        clock += 10000;
+        await events.process(
+          "charger-a",
+          event(s.sessionId, {
+            eventType: "STOP_RESULT",
+            commandId: stop.commandId,
+            outcome: "SUCCEEDED",
+            energyWh: "20",
+            final: true,
+          }),
+        );
+        assert.equal(
+          (await ops.sessionDetail(customer(10), s.sessionId)).status,
+          "COMPLETED",
+        );
+        assert.ok(
+          await one(pool, "SELECT * FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+        );
+        assert.equal(
+          (await ops.bookingDetail(customer(10), b.bookingId)).status,
+          "IN_USE",
+        );
+        clock += 1000;
+        await events.process(
+          "charger-a",
+          event(s.sessionId, {
+            eventType: "HANDOVER",
+            connectorOccupied: false,
+          }),
+        );
+        assert.equal(
+          await one(pool, "SELECT * FROM port_hold WHERE port_id=?", [
+            ports[0],
+          ]),
+          undefined,
+        );
+        assert.equal(
+          (await ops.bookingDetail(customer(10), b.bookingId)).status,
+          "COMPLETED",
+        );
+      },
+    );
+    await t.test(
+      "START waiting for tariff writer cannot accept a stale repeatable-read snapshot",
+      async () => {
+        clock = start - 60000;
+        const b = (await ops.createBooking(customer(11), "book", body())).body;
+        clock = start + 2000;
+        const quote = await ops.startQuote(customer(11), b.bookingId);
+        const writer = await pool.getConnection();
+        await writer.beginTransaction();
+        await one(
+          writer,
+          "SELECT * FROM station WHERE station_id=? FOR UPDATE",
+          [stationId],
+        );
+        let reached;
+        const waiting = new Promise((resolve) => {
+          reached = resolve;
+        });
+        const original = ops.station.bind(ops);
+        ops.station = async (c, id) => {
+          reached();
+          return original(c, id);
+        };
+        const outcome = ops
+          .start(customer(11), b.bookingId, "stale-price", {
+            acceptedTariffVersion: quote.tariffVersion,
+          })
+          .then(
+            (value) => ({ value }),
+            (error) => ({ error }),
+          );
+        await waiting;
+        try {
+          await rows(writer, "INSERT INTO tariff VALUES (?,?,?,?,?)", [
+            `${prefix}-newer`,
+            stationId,
+            "6000",
+            sqlTime(clock),
+            manager.id,
+          ]);
+          await rows(
+            writer,
+            "UPDATE station SET tariff_revision=tariff_revision+1 WHERE station_id=?",
+            [stationId],
+          );
+          await writer.commit();
+        } finally {
+          writer.release();
+          ops.station = original;
+        }
+        const result = await outcome;
+        assert.equal(result.error?.code, "PRICE_CHANGED");
+        assert.equal(result.error?.details.priceVndPerKwh, "6000");
+      },
+    );
+  },
+);
