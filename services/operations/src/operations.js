@@ -12,6 +12,7 @@ import {
   stableHash,
   fee,
   isOpen,
+  signalDisconnected,
 } from "./domain.js";
 import { rows, one, json, transaction } from "./db.js";
 
@@ -166,11 +167,13 @@ export class Operations {
     const held = Boolean(
       await one(c, "SELECT 1 FROM port_hold WHERE port_id=?", [port.port_id]),
     );
+    const disconnected = signalDisconnected(port.last_signal_at, this.now());
     let bookableIntervals = [];
     if (
       startAt &&
       endAt &&
       serviceStatus === "AVAILABLE" &&
+      !disconnected &&
       coversOpening(startAt, endAt, windows)
     ) {
       const conflict = await one(
@@ -184,8 +187,10 @@ export class Operations {
     return {
       bookableIntervals,
       serviceStatus,
+      disconnected,
       readyToStart:
         serviceStatus === "AVAILABLE" &&
+        !disconnected &&
         !held &&
         coversOpening(iso(this.now()), iso(this.now() + 1), windows),
       openingWindows: windows.map((w) => ({
@@ -365,7 +370,7 @@ export class Operations {
           )
         : 0,
       staleData: !last || this.now() - last > 30000,
-      disconnected: !last || this.now() - last > 120000,
+      disconnected: signalDisconnected(s.last_meter_at, this.now()),
       tariffVersion: s.tariff_version,
       priceVndPerKwh: String(s.price_vnd_per_kwh),
       estimatedFeeVnd: fee(energy, s.price_vnd_per_kwh),
@@ -415,6 +420,12 @@ export class Operations {
             interval.endAt,
           );
           if (a.serviceStatus !== "AVAILABLE") fail(409, "PORT_UNAVAILABLE");
+          if (a.disconnected)
+            fail(
+              409,
+              "PORT_OFFLINE",
+              "Cổng sạc mất kết nối. Vui lòng thử lại sau.",
+            );
           if (!a.bookableIntervals.length)
             fail(
               409,
@@ -656,6 +667,12 @@ export class Operations {
           iso(b.end_at),
         );
         if (a.serviceStatus !== "AVAILABLE") fail(409, "PORT_UNAVAILABLE");
+        if (a.disconnected)
+          fail(
+            409,
+            "PORT_OFFLINE",
+            "Cổng sạc mất kết nối. Vui lòng thử lại sau.",
+          );
         if (!a.readyToStart)
           fail(409, "PORT_NOT_HANDED_OVER", "Cổng chưa được bàn giao.");
         const t = await this.currentTariff(c, b.station_id, at);
@@ -724,11 +741,24 @@ export class Operations {
       "SELECT last_signal_at FROM port WHERE port_id=?",
       [s.port_id],
     );
+    const stopRequested = Boolean(
+      await one(
+        this.pool,
+        "SELECT command_id FROM device_command WHERE session_id=? AND kind='STOP'",
+        [id],
+      ),
+    );
     return {
       ...this.sessionView(s),
-      disconnected:
-        !p.last_signal_at ||
-        this.now() - new Date(p.last_signal_at).getTime() > 120000,
+      disconnected: signalDisconnected(p?.last_signal_at, this.now()),
+      stopRequested,
+      canRequestStop: Boolean(
+        isOpen(s.status) &&
+          s.started_at &&
+          !s.stopped_at &&
+          !s.finalized_at &&
+          !stopRequested,
+      ),
     };
   }
   async stop(actor, id, key, body, correlationId) {
@@ -740,6 +770,22 @@ export class Operations {
           return { status: 200, body: this.sessionView(s) };
         if (!s.started_at)
           fail(409, "START_PENDING", "Đang xác minh kết quả bắt đầu.");
+        if (s.stopped_at || s.finalized_at) {
+          const existing = await one(
+            c,
+            "SELECT command_id FROM device_command WHERE session_id=? AND kind='STOP'",
+            [id],
+          );
+          if (!existing) return { status: 200, body: this.sessionView(s) };
+          return {
+            status: 202,
+            body: {
+              sessionId: id,
+              commandId: existing.command_id,
+              status: s.status,
+            },
+          };
+        }
         const commandId = await this.queueCommand(
           c,
           s,
