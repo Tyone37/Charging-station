@@ -1,5 +1,6 @@
 "use strict";
 import { createApiClient, withBusyButton } from "./client.js";
+import { sessionControls } from "./session-controls.js";
 const $ = (selector) => document.querySelector(selector);
 const state = {
   user: null,
@@ -50,6 +51,8 @@ const messages = {
   START_WINDOW_CLOSED: "Đã quá thời gian bắt đầu lượt đặt.",
   PORT_NOT_READY:
     "Cổng chưa sẵn sàng hoặc chưa có bằng chứng bàn giao. Vui lòng thử lại sau.",
+  PORT_OFFLINE:
+    "Cổng đang mất kết nối với thiết bị. Vui lòng thử lại khi cổng kết nối trở lại.",
   PAYMENT_IN_PROGRESS:
     "Một lần thanh toán đang được xác minh. Hãy theo dõi trạng thái, chưa mở lần mới.",
   ALREADY_PAID: "Phiếu này đã được thanh toán.",
@@ -397,7 +400,7 @@ async function viewStation(id) {
             "div",
             { class: "card-top" },
             h("h3", {}, port.label || port.portId),
-            badge(port.serviceStatus),
+            badge(port.disconnected ? "OFFLINE" : port.serviceStatus),
           ),
           h(
             "p",
@@ -532,6 +535,13 @@ function reasonText(value) {
       USER_REQUEST: "Khách hàng yêu cầu dừng",
       VEHICLE_FULL: "Xe đã đầy pin",
       DEVICE_FAULT: "Thiết bị báo lỗi",
+      METER_SEQUENCE_CONFLICT:
+        "Số đo mâu thuẫn với dữ liệu đã nhận, đang chờ đối chiếu",
+      AWAITING_START: "Đang chờ thiết bị xác nhận bắt đầu",
+      AWAITING_STOP: "Đang chờ thiết bị xác nhận dừng",
+      AWAITING_START_PROOF: "Đang chờ bằng chứng thiết bị bắt đầu sạc",
+      AWAITING_STOP_PROOF: "Đang chờ bằng chứng thiết bị đã dừng sạc",
+      AWAITING_FINAL_METER: "Đang chờ số đo cuối cùng",
       WAITING_START_RESULT: "Đang chờ thiết bị xác nhận bắt đầu",
       WAITING_STOP_RESULT: "Đang chờ thiết bị xác nhận dừng",
       WAITING_FINAL_METER: "Đang chờ số đo cuối cùng",
@@ -747,7 +757,8 @@ async function refreshSession() {
         ),
       );
     const errorBox = h("div");
-    if (session.status === "CHARGING" || session.status === "START_PENDING")
+    const controls = sessionControls(session);
+    if (controls.canRequestStop)
       content.append(
         button(
           "Yêu cầu dừng sạc",
@@ -764,12 +775,7 @@ async function refreshSession() {
           "danger",
         ),
       );
-    if (["STOP_PENDING", "VERIFY_PENDING"].includes(session.status))
-      content.append(
-        inlineNotice(
-          "Yêu cầu đã được tiếp nhận. Hệ thống đang chờ thiết bị và số đo cuối; không cần gửi yêu cầu mới.",
-        ),
-      );
+    if (controls.notice) content.append(inlineNotice(controls.notice));
     if (session.handoverAt)
       content.append(
         h(

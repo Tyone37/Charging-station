@@ -100,6 +100,10 @@ export const isOpen = (status) =>
   ["START_PENDING", "CHARGING", "STOP_PENDING", "VERIFY_PENDING"].includes(
     status,
   );
+export function signalDisconnected(lastSignalAt, now = Date.now()) {
+  const last = lastSignalAt == null ? NaN : new Date(lastSignalAt).getTime();
+  return !Number.isFinite(last) || now - last > 120000;
+}
 export const fee = (wh, price) =>
   ((BigInt(wh) * BigInt(price) + 500n) / 1000n).toString();
 function canonical(value) {
