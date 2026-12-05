@@ -50,7 +50,14 @@ test(
     const customerAccount = await registered.json();
     const customer = await client(`${prefix}-customer`, password);
     assert.equal(customer.account.role, "CUSTOMER");
-    assert.equal((await customer("/operator/stations")).status, 403);
+    // Discovery registration is eventually restored after Compose restarts.
+    // Retry only unavailability on this read; a wrong authorization result fails.
+    const denied = await until(
+      () => customer("/operator/stations"),
+      (r) => r.status !== 503,
+      "Operations discovery available for authorization check",
+    );
+    assert.equal(denied.status, 403, JSON.stringify(denied));
     const injected = await fetch(base + "/api/v1/auth/register", {
       method: "POST",
       headers: { Origin: base, "Content-Type": "application/json" },

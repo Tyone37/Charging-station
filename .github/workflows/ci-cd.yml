@@ -104,7 +104,7 @@ jobs:
         run: |
           docker compose up -d --build --wait --wait-timeout 240
           node --test tests/end-to-end/p1.test.mjs
-          docker compose -f compose.yaml -f compose.e2e-manual.yaml up -d --wait --wait-timeout 120 billing payment
+          docker compose -f compose.yaml -f compose.e2e-manual.yaml up -d --no-deps --wait --wait-timeout 120 billing payment
           E2E_MANUAL_PAYMENT=1 node --test tests/end-to-end/p2.test.mjs
       - name: Show MySQL logs on failure
         if: failure()
