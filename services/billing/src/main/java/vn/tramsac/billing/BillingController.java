@@ -1,7 +1,5 @@
 package vn.tramsac.billing;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -13,19 +11,19 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 class BillingController {
   private final BillingService service;
-  private final ObjectMapper json;
-  private final SourceAuth source;
+  private final PaymentEvidenceService evidence;
+  private final OperatorAuthorization authorization;
   private final String internal;
 
   BillingController(
       BillingService service,
-      ObjectMapper json,
-      SourceAuth source,
+      PaymentEvidenceService evidence,
+      OperatorAuthorization authorization,
       @Value("${internal.key}") String key) {
     if (key.isBlank()) throw new IllegalStateException("INTERNAL_KEY is required");
     this.service = service;
-    this.json = json;
-    this.source = source;
+    this.evidence = evidence;
+    this.authorization = authorization;
     this.internal = key;
   }
 
@@ -79,6 +77,9 @@ class BillingController {
         || !stationId.equals(invoice.get("stationId"))
         || ("CUSTOMER".equalsIgnoreCase(role) && !account.equals(invoice.get("customerId"))))
       throw Api.absent();
+    if (!"CUSTOMER".equalsIgnoreCase(role))
+      authorization.check(
+          authorization.actor(req), (String) invoice.get("stationId"), "READ_BILLING");
     return Map.of(
         "invoice", invoice, "paymentAttempts", service.attempts((String) invoice.get("invoiceId")));
   }
@@ -100,7 +101,12 @@ class BillingController {
       HttpServletRequest req) {
     String account = actor(req, true);
     return service
-        .newAttempt(id, account, key, service.canonical(body == null ? Map.of() : body))
+        .newAttempt(
+            id,
+            account,
+            key,
+            service.canonical(body == null ? Map.of() : body),
+            req.getHeader("X-Correlation-Id"))
         .response();
   }
 
@@ -113,19 +119,14 @@ class BillingController {
 
   @PostMapping("/internal/v1/payment-results")
   ResponseEntity<?> proof(@RequestBody String raw, HttpServletRequest req) {
-    source.verify(
-        req.getHeader("X-Source-Id"),
-        req.getHeader("X-Sent-At"),
-        req.getHeader("X-Signature"),
-        "POST",
-        req.getRequestURI(),
-        raw);
-    try {
-      return service
-          .applyProof(json.readValue(raw, new TypeReference<Map<String, Object>>() {}))
-          .response();
-    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-      throw Api.invalid();
-    }
+    return evidence
+        .apply(
+            req.getHeader("X-Source-Id"),
+            req.getHeader("X-Sent-At"),
+            req.getHeader("X-Signature"),
+            "POST",
+            req.getRequestURI(),
+            raw)
+        .response();
   }
 }

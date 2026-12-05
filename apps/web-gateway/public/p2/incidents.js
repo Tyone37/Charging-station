@@ -1,0 +1,522 @@
+import { ui, list, enc } from "./common.js";
+const kinds = [
+  ["VERIFY_STOP", "Xác minh đã dừng cấp điện"],
+  ["VERIFY_HANDOVER", "Xác minh đã bàn giao cổng"],
+  ["VERIFY_FINAL_METER", "Xác minh số đo cuối"],
+  ["VERIFY_START_FAILED", "Xác minh bắt đầu thất bại"],
+  ["RESOLVE_ISSUE", "Giải quyết vấn đề có chứng cứ"],
+];
+const statuses = {
+  OPEN: "Chưa xử lý",
+  IN_PROGRESS: "Đang xử lý",
+  RESOLVED: "Đã kết luận",
+  START_PENDING: "Chờ xác minh bắt đầu",
+  CHARGING: "Đang sạc",
+  STOP_PENDING: "Chờ thiết bị dừng",
+  VERIFY_PENDING: "Chờ đối chiếu chứng cứ",
+  START_FAILED: "Bắt đầu không thành công",
+  COMPLETED: "Đã hoàn tất",
+  INTERRUPTED: "Đã ngắt sạc",
+};
+const evidenceKinds = {
+  HUMAN_INSPECTION: "Biên bản kiểm tra trực tiếp",
+  DEVICE_PROOF_REF: "Chứng cứ từ thiết bị",
+  METER_READING_REF: "Số đo thực đã kiểm chứng",
+};
+const validations = {
+  VERIFIED: "Đã kiểm chứng",
+  VALID: "Đã kiểm chứng",
+  PENDING: "Chờ kiểm chứng",
+  INVALID: "Không khớp",
+  CONFLICT: "Chứng cứ mâu thuẫn",
+};
+const issueLabels = {
+  MAINTENANCE_BLOCKER: "Phiên hoặc bàn giao đang chặn bảo trì",
+  AWAITING_START_PROOF: "Chưa có chứng cứ bắt đầu",
+  AWAITING_STOP_PROOF: "Chưa có chứng cứ đã dừng",
+  AWAITING_START: "Chờ thiết bị xác nhận bắt đầu",
+  AWAITING_STOP: "Chờ thiết bị xác nhận dừng",
+  AWAITING_FINAL_METER: "Chưa có số đo cuối",
+  MISSING_FINAL_METER: "Chưa có số đo cuối",
+  MISSING_STOP: "Chưa xác minh thời điểm dừng",
+  HANDOVER_MISSING: "Chưa xác nhận bàn giao cổng",
+  START_FAILURE_WITHOUT_RELEASE_PROOF:
+    "Bắt đầu thất bại nhưng chưa xác minh cổng trống",
+  STOP_FAILED: "Thiết bị chưa dừng thành công",
+  DEVICE_FAULT: "Thiết bị báo lỗi",
+  EVENT_CONFLICT: "Thông tin sự kiện không nhất quán",
+  COMMAND_PROOF_CONFLICT: "Kết quả lệnh không nhất quán",
+  METER_SEQUENCE_CONFLICT: "Thứ tự hoặc số đo không nhất quán",
+  FINAL_METER_CONFLICT: "Số đo cuối không nhất quán",
+  FINAL_METER_TIME_INVALID: "Thời điểm số đo cuối chưa hợp lệ",
+  METER_TIME_INVALID: "Thời điểm số đo chưa hợp lệ",
+  HANDOVER_TIME_INVALID: "Thời điểm bàn giao chưa hợp lệ",
+  STOP_TIME_INVALID: "Thời điểm dừng chưa hợp lệ",
+  OUT_OF_WINDOW: "Thiết bị hoạt động ngoài thời gian được phép",
+  OUT_OF_WINDOW_METER: "Số đo nằm ngoài thời gian được phép",
+  METER_OUT_OF_RANGE: "Số đo vượt thông số thiết bị",
+  START_ENERGY_NOT_ZERO: "Điện năng ban đầu không bằng không",
+  LEGACY_CONFLICT: "Hồ sơ trước đây cần đối chiếu",
+};
+const issueLabel = (code) =>
+  issueLabels[code] || "Vấn đề cần đối chiếu chứng cứ";
+const evidenceLabel = (kind) => evidenceKinds[kind] || "Chứng cứ đã ghi nhận";
+const localInstant = (value) =>
+  value && Number.isFinite(Date.parse(value))
+    ? new Date(Date.parse(value) + 7 * 3600000).toISOString().slice(0, -1)
+    : "";
+const exactInstant = (value) =>
+  value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toISOString()
+    : "Chưa có thời điểm";
+const newest = (values) =>
+  [...values].sort(
+    (a, b) =>
+      Date.parse(b.observedAt || b.createdAt || 0) -
+      Date.parse(a.observedAt || a.createdAt || 0),
+  );
+export async function incidents(context) {
+  const u = ui(context),
+    { target, h } = u,
+    records = h("div", { class: "p2-list" });
+  const stations = list(await u.api("/operator/stations"));
+  const filter = u.form(
+    [
+      u.select(
+        "Trạm",
+        "stationId",
+        [
+          ["", "Tất cả trạm được cấp"],
+          ...stations.map((s) => [s.stationId, s.name]),
+        ],
+        "",
+      ),
+      u.select(
+        "Trạng thái",
+        "status",
+        [
+          ["", "Tất cả"],
+          ["OPEN", "Chưa xử lý"],
+          ["IN_PROGRESS", "Đang xử lý"],
+          ["RESOLVED", "Đã kết luận"],
+        ],
+        "",
+      ),
+    ],
+    "Lọc sự cố",
+    refresh,
+  );
+  const query = () =>
+    Object.fromEntries(
+      ["stationId", "status"].flatMap((key) =>
+        u.value(filter, key) ? [[key, u.value(filter, key)]] : [],
+      ),
+    );
+  target.replaceChildren(filter, records);
+  function draw(data) {
+    for (const incident of list(data))
+      records.append(
+        u.card(
+          `${stations.find((s) => s.stationId === incident.stationId)?.name || "Trạm sạc"} — ${incident.portId}`,
+          `${statuses[incident.status] || "Chờ cập nhật"} — ${u.time(incident.createdAt)}`,
+          u.button("Xem và xử lý", () => detail(incident.incidentId)),
+        ),
+      );
+    u.more(
+      records,
+      data.nextCursor,
+      (cursor) =>
+        u.api(
+          `/operator/incidents?${new URLSearchParams({ ...query(), cursor })}`,
+        ),
+      draw,
+    );
+    if (!records.childElementCount)
+      records.append(u.note("Không có sự cố trong bộ lọc này."));
+  }
+  async function refresh() {
+    await u.load(records, async () => {
+      const data = await u.api(
+        `/operator/incidents?${new URLSearchParams(query())}`,
+      );
+      records.replaceChildren();
+      draw(data);
+    });
+  }
+  function referenceLabel(e) {
+    const ref = e.reference || {};
+    if (ref.eventId)
+      return `Sự kiện ${ref.eventId}${ref.commandId ? `; lệnh ${ref.commandId}` : ""}; ${ref.sourceId === "charger-b" ? "nguồn B" : "nguồn A"}`;
+    if (ref.sequence !== undefined)
+      return `Số đo thứ tự ${ref.sequence}; phiên ${ref.sessionId}`;
+    if (ref.inspectionId)
+      return `Biên bản ${ref.inspectionId}; người kiểm tra ${ref.inspectorAccountId}`;
+    return "";
+  }
+  async function detail(id) {
+    const data = await u.api(`/operator/incidents/${enc(id)}`),
+      session = data.session || {};
+    const content = h("div", { class: "p2-list" });
+    const reason =
+      data.reason && /^[A-Z_]+$/.test(data.reason)
+        ? issueLabel(data.reason)
+        : data.reason;
+    u.dialog(
+      "Hồ sơ sự cố",
+      u.note(
+        reason ||
+          "Phiên cần đối chiếu chứng cứ trước khi kết thúc hoặc bàn giao.",
+      ),
+      u.details([
+        [
+          "Trạm",
+          stations.find((s) => s.stationId === data.stationId)?.name ||
+            data.stationId,
+        ],
+        ["Cổng", data.portId],
+        ["Người phụ trách", data.assigneeAccountId || "Chưa phân công"],
+        ["Trạng thái phiên", statuses[session.status] || "Chưa có phiên"],
+      ]),
+      content,
+    );
+    const issues = data.issues || [],
+      evidence = data.evidence || data.evidences || [];
+    content.append(
+      h("h3", {}, "Điều kiện cần xử lý"),
+      ...issues.map((i) =>
+        u.card(
+          issueLabel(i.code || i.issueCode),
+          i.status === "RESOLVED"
+            ? "Đã có kết luận"
+            : i.blocksFinalization
+              ? "Cần giải quyết trước khi lập phiếu"
+              : "Cần giải quyết trước khi bàn giao",
+        ),
+      ),
+    );
+    content.append(
+      h("h3", {}, "Chứng cứ đã ghi nhận"),
+      evidence.length
+        ? h(
+            "ul",
+            { class: "p2-evidence-list" },
+            evidence.map((e) =>
+              h(
+                "li",
+                {},
+                h("strong", {}, evidenceLabel(e.kind)),
+                ` — ${validations[e.validationStatus || e.validatedStatus] || "Đã ghi nhận"} — ${u.time(e.observedAt || e.recordedAt)}`,
+                h("p", {}, `Mã chứng cứ: ${e.evidenceId}`),
+                h("p", {}, referenceLabel(e)),
+                h(
+                  "p",
+                  {},
+                  `Thời điểm chính xác: ${exactInstant(e.observedAt || e.recordedAt)} (UTC)`,
+                ),
+              ),
+            ),
+          )
+        : u.note(
+            "Chưa có chứng cứ. Tra cứu nguồn hoặc ghi nhận kiểm tra trực tiếp phù hợp.",
+          ),
+    );
+    const allowed =
+      data.canResolveSession ??
+      stations.find((s) => s.stationId === data.stationId)?.canResolveSession;
+    if (!allowed) {
+      content.append(
+        u.note(
+          "Bạn có quyền xem. Cần được cấp quyền xử lý sự cố tại trạm để thực hiện kết luận.",
+        ),
+      );
+      return;
+    }
+    if (data.status !== "RESOLVED")
+      content.append(
+        u.actions(
+          u.button("Nhận xử lý", async () => {
+            await u.post(`/operator/incidents/${enc(id)}/assign`, {
+              expectedVersion: data.version,
+              assigneeAccountId: u.getUser().accountId,
+              reason: "Nhận xử lý sự cố",
+            });
+            await detail(id);
+          }),
+          u.button("Thêm chứng cứ", () => addEvidence(data)),
+          u.button("Tra cứu thiết bị", () => sourceRefresh(data)),
+          u.button("Ghi kết luận", () => resolve(data, issues, evidence)),
+        ),
+      );
+    if (session.canRequestStop)
+      content.append(
+        u.button(
+          "Yêu cầu dừng sạc",
+          () =>
+            u.confirm(
+              "Yêu cầu dừng sạc",
+              "Lệnh dừng sẽ được gửi tới thiết bị. Cổng chỉ được giải phóng sau khi có đủ chứng cứ.",
+              async (reason) => {
+                const current = await u.api(`/operator/incidents/${enc(id)}`);
+                await u.post(`/operator/sessions/${enc(data.sessionId)}/stop`, {
+                  expectedVersion: current.session.version,
+                  reason,
+                });
+                await detail(id);
+              },
+            ),
+          "danger",
+        ),
+      );
+    content.append(u.button("Làm mới hồ sơ", () => detail(id)));
+  }
+  function addEvidence(data) {
+    const extra = h("div", { class: "form-grid p2-full" }),
+      selector = u.select(
+        "Loại chứng cứ",
+        "kind",
+        [
+          ["HUMAN_INSPECTION", "Kiểm tra trực tiếp"],
+          ["DEVICE_PROOF_REF", "Sự kiện đã xác thực"],
+          ["METER_READING_REF", "Số đo đã kiểm chứng"],
+        ],
+        "HUMAN_INSPECTION",
+      );
+    const observed = u.field(
+      "Thời điểm quan sát (giờ Việt Nam, có mili giây)",
+      "observedAt",
+      localInstant(new Date().toISOString()),
+      { type: "datetime-local", step: "0.001" },
+    );
+    const setFields = (kind) => {
+      const saved = newest(
+          (data.evidence || []).filter((e) => e.kind === kind),
+        )[0],
+        ref = saved?.reference || {};
+      extra.replaceChildren(
+        ...(kind === "HUMAN_INSPECTION"
+          ? [
+              u.field("Mã biên bản", "inspectionId"),
+              u.field("Vị trí kiểm tra", "location"),
+              u.check("Đã ngắt cấp điện", "powerOff"),
+              u.check("Đầu nối vẫn đang được sử dụng", "connectorOccupied"),
+              u.field("Nội dung kiểm tra", "note", "", { maxlength: 500 }),
+            ]
+          : kind === "DEVICE_PROOF_REF"
+            ? [
+                u.select(
+                  "Nguồn",
+                  "sourceId",
+                  [
+                    ["charger-a", "Nguồn A"],
+                    ["charger-b", "Nguồn B"],
+                  ],
+                  ref.sourceId || "charger-a",
+                ),
+                u.field("Mã sự kiện đã nhận", "eventId", ref.eventId || ""),
+                u.field("Mã lệnh (nếu có)", "commandId", ref.commandId || "", {
+                  required: false,
+                }),
+              ]
+            : [
+                u.field("Thứ tự số đo", "sequence", ref.sequence ?? "", {
+                  type: "number",
+                  min: 0,
+                  step: 1,
+                }),
+              ]),
+      );
+      observed.querySelector("input").value = localInstant(
+        kind === "HUMAN_INSPECTION"
+          ? new Date().toISOString()
+          : saved?.observedAt,
+      );
+    };
+    selector
+      .querySelector("select")
+      .addEventListener("change", (e) => setFields(e.target.value));
+    setFields("HUMAN_INSPECTION");
+    u.dialog(
+      "Ghi nhận chứng cứ",
+      u.note(
+        "Kiểm tra trực tiếp chỉ dùng xác minh dừng và bàn giao. Số đo cuối phải lấy từ dữ liệu thực đã kiểm chứng. Chứng cứ nguồn cần giữ đúng thời điểm, kể cả mili giây.",
+      ),
+      u.form(
+        [selector, extra, observed, u.reason()],
+        "Lưu chứng cứ",
+        async (f) => {
+          const kind = u.value(f, "kind");
+          let reference;
+          if (kind === "HUMAN_INSPECTION")
+            reference = {
+              inspectionId: u.value(f, "inspectionId"),
+              inspectorAccountId: u.getUser().accountId,
+              location: u.value(f, "location"),
+              powerOff: u.checked(f, "powerOff"),
+              connectorOccupied: u.checked(f, "connectorOccupied"),
+              note: u.value(f, "note"),
+            };
+          else if (kind === "METER_READING_REF")
+            reference = {
+              sessionId: data.sessionId,
+              sequence: Number(u.value(f, "sequence")),
+            };
+          else
+            reference = {
+              sourceId: u.value(f, "sourceId"),
+              eventId: u.value(f, "eventId"),
+              ...(u.value(f, "commandId")
+                ? { commandId: u.value(f, "commandId") }
+                : {}),
+            };
+          await u.post(`/operator/incidents/${enc(data.incidentId)}/evidence`, {
+            expectedVersion: data.version,
+            kind,
+            reference,
+            observedAt: u.vnInstant(u.value(f, "observedAt")),
+            reason: u.value(f, "reason"),
+          });
+          await detail(data.incidentId);
+        },
+      ),
+    );
+  }
+  function sourceRefresh(data) {
+    const commands = [...(data.commands || [])].sort(
+      (a, b) =>
+        Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+        b.commandId.localeCompare(a.commandId),
+    );
+    if (!commands.length)
+      return u.dialog(
+        "Chưa có lệnh thiết bị",
+        u.note(
+          "Hồ sơ chưa có lệnh để tra cứu. Làm mới hồ sơ khi thiết bị đã nhận lệnh.",
+        ),
+      );
+    const preferred =
+      commands.find((c) =>
+        data.session?.unresolvedCommandIds?.includes(c.commandId),
+      ) ||
+      commands.find((c) => c.status !== "RESOLVED") ||
+      commands.find((c) => c.kind === "STOP") ||
+      commands.find((c) => c.kind === "START") ||
+      commands[0];
+    const choices = commands.map((c) => [
+      c.commandId,
+      `${c.kind === "STOP" ? "Dừng sạc" : "Bắt đầu sạc"} — ${c.status === "RESOLVED" ? "Đã có kết quả" : "Chờ xác minh"} — ${u.time(c.createdAt)} (${c.commandId})`,
+    ]);
+    u.dialog(
+      "Tra cứu kết quả thiết bị",
+      u.note(
+        "Có thể tra cứu lại lệnh đã có kết quả để bổ sung số đo cuối hoặc chứng cứ bàn giao.",
+      ),
+      u.form(
+        [
+          u.select("Lệnh thiết bị", "commandId", choices, preferred.commandId),
+          u.reason(),
+        ],
+        "Tra cứu lệnh cũ",
+        async (f) => {
+          const result = await u.post(
+            `/operator/incidents/${enc(data.incidentId)}/source-refresh`,
+            {
+              expectedVersion: data.version,
+              commandId: u.value(f, "commandId"),
+              reason: u.value(f, "reason"),
+            },
+          );
+          await detail(data.incidentId);
+          if (!result.found)
+            u.notify("Nguồn chưa có kết quả. Hồ sơ tiếp tục chờ chứng cứ.");
+        },
+      ),
+    );
+  }
+  function resolve(data, issues, evidence) {
+    if (!evidence.length)
+      return u.dialog(
+        "Chưa đủ chứng cứ",
+        u.note("Thêm hoặc tra cứu chứng cứ trước khi ghi kết luận.", true),
+      );
+    const defaultEvidence =
+      newest(evidence.filter((e) => e.kind === "HUMAN_INSPECTION"))[0] ||
+      newest(evidence)[0];
+    const timeField = u.field(
+      "Thời điểm thực tế (giờ Việt Nam, có mili giây)",
+      "occurredAt",
+      localInstant(defaultEvidence.observedAt),
+      { type: "datetime-local", step: "0.001" },
+    );
+    const fields = [
+      u.select("Kết luận", "kind", kinds, "VERIFY_HANDOVER"),
+      ...evidence.map((e) =>
+        u.check(
+          `Dùng ${evidenceLabel(e.kind)} (${e.evidenceId}) — ${exactInstant(e.observedAt)}`,
+          `evidence:${e.evidenceId}`,
+        ),
+      ),
+      ...issues
+        .filter((i) => i.status !== "RESOLVED")
+        .map((i) =>
+          u.check(
+            `Giải quyết: ${issueLabel(i.code || i.issueCode)}`,
+            `issue:${i.issueId}`,
+          ),
+        ),
+      timeField,
+      u.reason(),
+    ];
+    const form = u.form(fields, "Kiểm tra và ghi kết luận", async (f) => {
+      await u.post(`/operator/incidents/${enc(data.incidentId)}/resolve`, {
+        expectedIncidentVersion: data.version,
+        expectedSessionVersion: data.session.version,
+        kind: u.value(f, "kind"),
+        evidenceIds: evidence
+          .filter((e) => u.checked(f, `evidence:${e.evidenceId}`))
+          .map((e) => e.evidenceId),
+        resolvedIssueIds: issues
+          .filter((i) => u.checked(f, `issue:${i.issueId}`))
+          .map((i) => i.issueId),
+        occurredAt: u.vnInstant(u.value(f, "occurredAt")),
+        reason: u.value(f, "reason"),
+      });
+      await refresh();
+      await detail(data.incidentId);
+    });
+    let manualTime = false;
+    timeField.querySelector("input").addEventListener("input", () => {
+      manualTime = true;
+    });
+    form.addEventListener("change", (e) => {
+      if (
+        manualTime ||
+        (!e.target.name?.startsWith("evidence:") && e.target.name !== "kind")
+      )
+        return;
+      const selected = evidence.filter((x) =>
+        u.checked(form, `evidence:${x.evidenceId}`),
+      );
+      if (!selected.length) return;
+      const kind = u.value(form, "kind");
+      const preferred =
+        kind === "VERIFY_FINAL_METER"
+          ? newest(selected.filter((x) => x.kind === "METER_READING_REF"))[0]
+          : ["VERIFY_STOP", "VERIFY_HANDOVER", "VERIFY_START_FAILED"].includes(
+                kind,
+              )
+            ? newest(selected.filter((x) => x.kind === "HUMAN_INSPECTION"))[0]
+            : null;
+      timeField.querySelector("input").value = localInstant(
+        (preferred || newest(selected)[0]).observedAt,
+      );
+    });
+    u.dialog(
+      "Ghi kết luận có chứng cứ",
+      u.note(
+        "Thời điểm lấy chính xác từ chứng cứ đã chọn. Chỉ sửa khi biên bản hoặc chứng cứ xác nhận một thời điểm khác.",
+      ),
+      form,
+    );
+  }
+  await refresh();
+}

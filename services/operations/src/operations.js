@@ -36,7 +36,9 @@ export class Operations {
     );
   }
   async guard(c, customerId) {
-    await rows(c, "INSERT IGNORE INTO customer_guard VALUES (?)", [customerId]);
+    await rows(c, "INSERT IGNORE INTO customer_guard(customer_id) VALUES (?)", [
+      customerId,
+    ]);
     await one(
       c,
       "SELECT * FROM customer_guard WHERE customer_id=? FOR UPDATE",
@@ -65,7 +67,7 @@ export class Operations {
     if (
       !(await one(
         c,
-        "SELECT 1 FROM station_grant WHERE account_id=? AND station_id=?",
+        "SELECT 1 FROM station_grant WHERE account_id=? AND station_id=? AND enabled=TRUE",
         [actor.id, stationId],
       ))
     )
@@ -83,6 +85,7 @@ export class Operations {
     await this.guard(c, initial.customer_id);
     const station = await this.station(c, initial.station_id),
       port = await this.port(c, initial.port_id);
+    if (actor && operator) await this.granted(c, actor, initial.station_id);
     const booking = await one(
       c,
       "SELECT * FROM booking WHERE booking_id=? FOR UPDATE",
@@ -99,15 +102,15 @@ export class Operations {
     if (!initial || (actor && initial.customer_id !== actor.id))
       fail(404, "NOT_FOUND");
     const context = await this.lockBooking(c, initial.booking_id, actor);
-    return {
-      ...context,
-      session: await one(
-        c,
-        "SELECT * FROM charging_session WHERE session_id=? FOR UPDATE",
-        [id],
-      ),
-    };
+    const session = await one(
+      c,
+      "SELECT * FROM charging_session WHERE session_id=? FOR UPDATE",
+      [id],
+    );
+    if (!session) fail(404, "NOT_FOUND");
+    return { ...context, session };
   }
+
   async receipt(c, actor, operation, resource, key, body, run) {
     if (
       typeof key !== "string" ||
@@ -129,12 +132,11 @@ export class Operations {
       return { status: prior.response_status, body: json(prior.response) };
     }
     const result = await run();
-    await rows(c, "INSERT INTO request_receipt VALUES (?,?,?,?,?,?,?)", [
-      ...args,
-      fingerprint,
-      result.status,
-      JSON.stringify(result.body),
-    ]);
+    await rows(
+      c,
+      "INSERT INTO request_receipt(actor,operation,resource_id,idempotency_key,payload_hash,response_status,response) VALUES (?,?,?,?,?,?,?)",
+      [...args, fingerprint, result.status, JSON.stringify(result.body)],
+    );
     return result;
   }
   customer(actor) {
@@ -160,10 +162,19 @@ export class Operations {
       "SELECT * FROM opening_window WHERE station_id=?",
       [station.station_id],
     );
-    const serviceStatus =
-      port.service_status === "AVAILABLE"
-        ? station.service_status
-        : port.service_status;
+    const pillar = port.pillar_id
+      ? await one(c, "SELECT * FROM pillar WHERE pillar_id=?", [port.pillar_id])
+      : null;
+    const blocked = this.management
+      ? (await this.management.jobsForPort(c, port)).length > 0
+      : false;
+    const serviceStatus = blocked
+      ? "MAINTENANCE"
+      : [
+          station.service_status,
+          pillar?.service_status || "AVAILABLE",
+          port.service_status,
+        ].find((s) => s !== "AVAILABLE") || "AVAILABLE";
     const held = Boolean(
       await one(c, "SELECT 1 FROM port_hold WHERE port_id=?", [port.port_id]),
     );
@@ -256,6 +267,9 @@ export class Operations {
       if (!matching) continue;
       result.push({
         stationId: s.station_id,
+        code: s.code,
+        configVersion: s.config_version,
+        serviceStatus: s.service_status,
         name: s.name,
         address: s.address,
         latitude: Number(s.latitude),
@@ -293,10 +307,24 @@ export class Operations {
       "SELECT * FROM port WHERE station_id=? ORDER BY port_id",
       [id],
     );
+    const openingWindows = (
+      await rows(
+        this.pool,
+        "SELECT * FROM opening_window WHERE station_id=? ORDER BY day_of_week,start_minute",
+        [id],
+      )
+    ).map((w) => ({
+      dayOfWeek: w.day_of_week,
+      startMinute: w.start_minute,
+      endMinute: w.end_minute,
+    }));
     const result = [];
     for (const p of ports)
       result.push({
         portId: p.port_id,
+        pillarId: p.pillar_id,
+        code: p.code,
+        version: p.version,
         label: p.label,
         connectorType: p.connector_type,
         ratedPowerW: String(p.rated_power_w),
@@ -311,6 +339,8 @@ export class Operations {
       });
     return {
       stationId: id,
+      code: s.code,
+      configVersion: s.config_version,
       name: s.name,
       address: s.address,
       latitude: Number(s.latitude),
@@ -318,13 +348,20 @@ export class Operations {
       serviceStatus: s.service_status,
       tariffRevision: s.tariff_revision,
       ...(await this.currentTariff(this.pool, id)),
-      openingHours: "00:00–24:00 (Asia/Ho_Chi_Minh)",
+      openingWindows,
+      openingHours: openingWindows
+        .map(
+          (w) =>
+            `${w.dayOfWeek}: ${String(Math.floor(w.startMinute / 60)).padStart(2, "0")}:${String(w.startMinute % 60).padStart(2, "0")}–${String(Math.floor(w.endMinute / 60)).padStart(2, "0")}:${String(w.endMinute % 60).padStart(2, "0")}`,
+        )
+        .join(", "),
       ports: result,
     };
   }
   bookingView(b) {
     return {
       bookingId: b.booking_id,
+      version: b.version,
       bookingCode: b.booking_code,
       customerId: b.customer_id,
       portId: b.port_id,
@@ -345,6 +382,7 @@ export class Operations {
       last = s.last_meter_at && new Date(s.last_meter_at).getTime();
     return {
       sessionId: s.session_id,
+      version: s.version,
       bookingId: s.booking_id,
       stationId: s.station_id,
       customerId: s.customer_id,
@@ -453,12 +491,11 @@ export class Operations {
           );
           try {
             for (const slot of interval.slots)
-              await rows(c, "INSERT INTO booking_slot VALUES (?,?,?,?)", [
-                p.port_id,
-                actor.id,
-                sqlTime(slot),
-                id,
-              ]);
+              await rows(
+                c,
+                "INSERT INTO booking_slot(port_id,customer_id,slot_start,booking_id) VALUES (?,?,?,?)",
+                [p.port_id, actor.id, sqlTime(slot), id],
+              );
           } catch (e) {
             if (e.code === "ER_DUP_ENTRY")
               fail(409, "SLOT_CONFLICT", "Khách hoặc cổng đã có lịch trùng.");
@@ -549,7 +586,7 @@ export class Operations {
             fail(409, "BOOKING_NOT_CANCELLABLE");
           await rows(
             c,
-            "UPDATE booking SET status='CANCELLED',cancellation_reason='CUSTOMER_REQUEST' WHERE booking_id=?",
+            "UPDATE booking SET version=version+1,status='CANCELLED',cancellation_reason='CUSTOMER_REQUEST' WHERE booking_id=?",
             [id],
           );
           await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [id]);
@@ -633,7 +670,7 @@ export class Operations {
     if (kind === "STOP")
       await rows(
         c,
-        "UPDATE charging_session SET status='STOP_PENDING',pending_reason='AWAITING_STOP',stop_reason=COALESCE(stop_reason,?) WHERE session_id=?",
+        "UPDATE charging_session SET version=version+1,status='STOP_PENDING',pending_reason='AWAITING_STOP',stop_reason=COALESCE(stop_reason,?) WHERE session_id=?",
         [reason || "CUSTOMER_REQUEST", s.session_id],
       );
     return id;
@@ -686,7 +723,7 @@ export class Operations {
         const sessionId = randomUUID();
         await rows(
           c,
-          "INSERT INTO charging_session(session_id,booking_id,customer_id,station_id,port_id,source_id,device_id,status,accepted_at,end_at,tariff_version,price_vnd_per_kwh,pending_reason) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+          "INSERT INTO charging_session(session_id,booking_id,customer_id,station_id,port_id,source_id,device_id,status,accepted_at,end_at,tariff_version,price_vnd_per_kwh,pending_reason,rated_power_w_snapshot) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
           [
             sessionId,
             id,
@@ -701,12 +738,14 @@ export class Operations {
             t.tariffVersion,
             t.priceVndPerKwh,
             "AWAITING_START",
+            String(port.rated_power_w),
           ],
         );
-        await rows(c, "INSERT INTO port_hold VALUES (?,?)", [
-          b.port_id,
-          sessionId,
-        ]);
+        await rows(
+          c,
+          "INSERT INTO port_hold(port_id,session_id) VALUES (?,?)",
+          [b.port_id, sessionId],
+        );
         const s = await one(
           c,
           "SELECT * FROM charging_session WHERE session_id=? FOR UPDATE",
@@ -815,14 +854,31 @@ export class Operations {
     if (actor.role !== "MANAGER") fail(403, "ACCESS_DENIED");
     const data = await rows(
       this.pool,
-      "SELECT s.* FROM station s JOIN station_grant g ON g.station_id=s.station_id WHERE g.account_id=?",
+      "SELECT s.*,g.can_resolve_session,g.can_verify_payment,g.version AS grant_version FROM station s JOIN station_grant g ON g.station_id=s.station_id WHERE g.account_id=? AND g.enabled=TRUE",
       [actor.id],
     );
     const items = [];
     for (const s of data)
       items.push({
         stationId: s.station_id,
+        code: s.code,
+        configVersion: s.config_version,
+        serviceStatus: s.service_status,
         name: s.name,
+        canResolveSession: Boolean(s.can_resolve_session),
+        canVerifyPayment: Boolean(s.can_verify_payment),
+        grantVersion: s.grant_version,
+        openingWindows: (
+          await rows(
+            this.pool,
+            "SELECT * FROM opening_window WHERE station_id=? ORDER BY day_of_week,start_minute",
+            [s.station_id],
+          )
+        ).map((w) => ({
+          dayOfWeek: w.day_of_week,
+          startMinute: w.start_minute,
+          endMinute: w.end_minute,
+        })),
         tariffRevision: s.tariff_revision,
         ...(await this.currentTariff(this.pool, s.station_id)),
       });
@@ -838,6 +894,7 @@ export class Operations {
     return transaction(this.pool, async (c) => {
       await this.granted(c, actor, id);
       const s = await this.station(c, id);
+      await this.granted(c, actor, id);
       return this.receipt(c, actor, "TARIFF", id, key, body, async () => {
         const at = this.now(),
           effective =
@@ -849,13 +906,11 @@ export class Operations {
           fail(409, "TARIFF_CONFLICT");
         const version = randomUUID();
         try {
-          await rows(c, "INSERT INTO tariff VALUES (?,?,?,?,?)", [
-            version,
-            id,
-            body.priceVndPerKwh,
-            sqlTime(effective),
-            actor.id,
-          ]);
+          await rows(
+            c,
+            "INSERT INTO tariff(tariff_version,station_id,price_vnd_per_kwh,effective_at,changed_by) VALUES (?,?,?,?,?)",
+            [version, id, body.priceVndPerKwh, sqlTime(effective), actor.id],
+          );
         } catch (e) {
           if (e.code === "ER_DUP_ENTRY") fail(409, "TARIFF_CONFLICT");
           throw e;
@@ -888,7 +943,7 @@ export class Operations {
     if (query.stationId) await this.granted(this.pool, actor, query.stationId);
     const data = await rows(
       this.pool,
-      "SELECT b.* FROM booking b JOIN station_grant g ON g.station_id=b.station_id WHERE g.account_id=? ORDER BY b.created_at DESC,b.booking_id",
+      "SELECT b.* FROM booking b JOIN station_grant g ON g.station_id=b.station_id WHERE g.account_id=? AND g.enabled=TRUE ORDER BY b.created_at DESC,b.booking_id",
       [actor.id],
     );
     let from = -Infinity,
@@ -922,6 +977,19 @@ export class Operations {
         [id],
       );
       return {
+        canVerifyPayment: Boolean(
+          (
+            await one(
+              c,
+              "SELECT can_verify_payment FROM station_grant WHERE account_id=? AND station_id=? AND enabled=TRUE",
+              [actor.id, b.station_id],
+            )
+          )?.can_verify_payment,
+        ),
+        canCancelBooking:
+          b.status === "CONFIRMED" &&
+          new Date(b.end_at).getTime() > this.now() &&
+          !(s && (s.started_at || s.open_customer)),
         booking: this.bookingView(b),
         session: s ? this.sessionView(s) : null,
         invoiceState: s?.finalized_at ? "PENDING_CREATION" : "NOT_ELIGIBLE",

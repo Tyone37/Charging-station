@@ -1870,3 +1870,108 @@ h3.dialog-section {
     transition: none !important;
   }
 }
+.p2-workspace {
+  min-width: 0;
+}
+.p2-workspace > .p2-actions {
+  margin-bottom: 20px;
+}
+.p2-form {
+  margin: 18px 0 24px;
+}
+.p2-form .form-grid {
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.p2-form label {
+  min-width: 0;
+}
+.p2-form input,
+.p2-form select {
+  max-width: 100%;
+}
+.p2-full {
+  grid-column: 1 / -1;
+}
+.p2-check {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 9px;
+  font-weight: 500;
+}
+.p2-check input {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  flex: 0 0 auto;
+}
+.p2-list {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.p2-record {
+  border: 1px solid var(--line, #dce4dc);
+  border-radius: 12px;
+  padding: 22px;
+  background: white;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.p2-record h3 {
+  margin: 0 0 7px;
+  font-size: 1rem;
+}
+.p2-record-heading p {
+  margin: 0 0 12px;
+  font-size: 0.8125rem;
+}
+.p2-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.p2-port-list {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+.p2-port-list .p2-record {
+  background: #f6f9f3;
+  border-left: 3px solid #85b661;
+}
+.p2-total {
+  font-size: clamp(1.6rem, 4vw, 2.4rem);
+  font-weight: 700;
+  color: #175c42;
+  margin: 12px 0;
+}
+.p2-evidence-list {
+  padding-left: 22px;
+  overflow-wrap: anywhere;
+}
+.register-form {
+  padding-top: 18px;
+  border-top: 1px solid #dce4dc;
+}
+.workspace-rail {
+  max-height: calc(100vh - 100px);
+  overflow-y: auto;
+}
+@media (max-width: 760px) {
+  .workspace-rail {
+    max-height: none;
+    overflow-y: visible;
+  }
+  .p2-record {
+    padding: 17px;
+  }
+  .p2-form .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .p2-actions .button {
+    flex: 1 1 auto;
+  }
+}

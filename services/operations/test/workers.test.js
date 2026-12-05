@@ -201,3 +201,23 @@ test("conflicting finalized snapshot is retained for review rather than overwrit
   });
   assert.equal(f.writes.at(-1).args[0], "REVIEW");
 });
+
+test("a missing source proof is accepted only from an authenticated signed response", async () => {
+  const path = "/internal/v1/charger/commands/missing";
+  const response = signed({ code: "NOT_FOUND" }, "GET", path);
+  const f = fixture(
+    async () =>
+      new Response(JSON.stringify({ code: "NOT_FOUND" }), {
+        status: 404,
+        headers: response.headers,
+      }),
+  );
+  assert.equal(
+    await f.worker.chargerRequest("charger-a", "missing", "GET"),
+    null,
+  );
+  const unsigned = fixture(async () => new Response("{}", { status: 404 }));
+  await assert.rejects(
+    unsigned.worker.chargerRequest("charger-a", "missing", "GET"),
+  );
+});

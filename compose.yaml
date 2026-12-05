@@ -48,6 +48,12 @@ services:
       DB_USER: identity_app
       DB_PASSWORD: local_identity_only
       DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
+      ADMIN_IDENTIFIER: ${ADMIN_IDENTIFIER:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_AUDIT_READ: ${ADMIN_AUDIT_READ:-false}
+      RECEIPT_HMAC_KEY: ${RECEIPT_HMAC_KEY:?Missing RECEIPT_HMAC_KEY}
+      RECEIPT_HMAC_KEY_ID: ${RECEIPT_HMAC_KEY_ID:-v1}
+      RECEIPT_HMAC_KEYS: ${RECEIPT_HMAC_KEYS:-}
     depends_on:
       mysql: { condition: service_healthy }
       registry: { condition: service_started }

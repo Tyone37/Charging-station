@@ -1,6 +1,14 @@
 "use strict";
 import { createApiClient, withBusyButton } from "./client.js";
 import { sessionControls } from "./session-controls.js";
+import { ui as managementUI } from "./p2/common.js";
+import { accounts } from "./p2/accounts.js";
+import { stations as configureStations } from "./p2/stations.js";
+import { maintenance } from "./p2/maintenance.js";
+import { incidents } from "./p2/incidents.js";
+import { collections } from "./p2/collections.js";
+import { audit } from "./p2/audit.js";
+import { reconcileAttempt } from "./p2/reconciliation.js";
 const $ = (selector) => document.querySelector(selector);
 const state = {
   user: null,
@@ -12,6 +20,38 @@ const state = {
   sessionId: null,
   timer: null,
   dialogVersion: 0,
+};
+const managementScreens = {
+  configuration: [
+    "Cấu hình trạm",
+    "Khai báo trạm, trụ, cổng và giờ phục vụ.",
+    configureStations,
+  ],
+  maintenance: [
+    "Bảo trì",
+    "Theo dõi việc ngừng và phục vụ lại thiết bị.",
+    maintenance,
+  ],
+  incidents: [
+    "Sự cố vận hành",
+    "Đối chiếu chứng cứ và xử lý các phiên cần xác minh.",
+    incidents,
+  ],
+  collections: [
+    "Tổng tiền đã thu",
+    "Theo trạm và ngày hệ thống ghi nhận thành công.",
+    collections,
+  ],
+  accounts: [
+    "Tài khoản & quyền",
+    "Quản trị tài khoản và phân công quyền theo trạm.",
+    accounts,
+  ],
+  audit: [
+    "Nhật ký quản trị",
+    "Tra cứu thay đổi từ các dịch vụ trong hệ thống.",
+    audit,
+  ],
 };
 const names = {
   CONFIRMED: "Đã xác nhận",
@@ -214,18 +254,31 @@ async function signInView(user) {
   $("#login-view").hidden = true;
   $("#app-view").hidden = false;
   $("#account").hidden = false;
-  const manager = ["MANAGER", "OPERATOR"].includes(user.role.toUpperCase());
+  const manager = user.role === "MANAGER",
+    admin = user.role === "ADMIN";
   $("#account-name").textContent =
-    `${manager ? "Quản lý" : "Khách hàng"} · ${user.accountId}`;
+    `${admin ? "Quản trị viên" : manager ? "Quản lý" : "Khách hàng"} · ${user.accountId}`;
+  const visible = new Set(
+    admin
+      ? ["accounts", ...(user.flags?.auditRead ? ["audit"] : [])]
+      : manager
+        ? [
+            "operator",
+            "sales",
+            "configuration",
+            "maintenance",
+            "incidents",
+            "collections",
+          ]
+        : ["explore", "bookings"],
+  );
   document.querySelectorAll("[data-tab]").forEach((el) => {
-    el.hidden = manager
-      ? ["explore", "bookings"].includes(el.dataset.tab)
-      : ["operator", "sales"].includes(el.dataset.tab);
+    el.hidden = !visible.has(el.dataset.tab);
   });
   if (manager) {
     await loadOperator();
     await switchTab("operator");
-  } else await switchTab("explore");
+  } else await switchTab(admin ? "accounts" : "explore");
 }
 async function switchTab(name) {
   state.tab = name;
@@ -241,6 +294,79 @@ async function switchTab(name) {
   else if (name === "bookings") await loadBookings();
   else if (name === "operator") await loadOperator();
   else if (name === "sales") await loadSales();
+  else if (managementScreens[name]) {
+    const body = h("div", { class: "p2-workspace" });
+    $(`#${name}-body`).replaceChildren(body);
+    try {
+      await managementScreens[name][2](managementContext(body));
+    } catch (error) {
+      showError(error, body);
+    }
+  }
+}
+function managementContext(target) {
+  return {
+    target,
+    h,
+    api,
+    button,
+    showError,
+    notify,
+    openDialog,
+    closeDialog,
+    details,
+    money,
+    time,
+    withBusyButton,
+    getUser: () => state.user,
+    dialogContent: () => $("#dialog-content"),
+    vnInstant: (value) => {
+      if (
+        !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?$/.test(value)
+      )
+        throw new Error("Thời điểm không hợp lệ.");
+      return new Date(`${value}+07:00`).toISOString();
+    },
+  };
+}
+function installManagement() {
+  const nav = $(".tabs"),
+    workspace = $(".workspace-content");
+  for (const [name, [title, description]] of Object.entries(
+    managementScreens,
+  )) {
+    nav.append(
+      h(
+        "button",
+        { "data-tab": name, type: "button", hidden: "" },
+        icon(
+          name === "accounts"
+            ? "user"
+            : name === "collections"
+              ? "receipt"
+              : "station",
+        ),
+        title,
+      ),
+    );
+    workspace.append(
+      h(
+        "section",
+        { id: `${name}-panel`, class: "panel", hidden: "" },
+        h(
+          "div",
+          { class: "page-heading" },
+          h(
+            "div",
+            {},
+            h("h1", {}, title),
+            h("p", { class: "muted" }, description),
+          ),
+        ),
+        h("div", { id: `${name}-body` }),
+      ),
+    );
+  }
 }
 function openDialog(title) {
   clearTimeout(state.timer);
@@ -1178,6 +1304,40 @@ async function viewSale(id) {
     );
     content.append(section);
     await renderInvoice(section, data, false, data.paymentAttempts);
+    if (data.canCancelBooking || (b.status === "CONFIRMED" && !s))
+      content.append(
+        button(
+          "Hủy lịch không phục vụ được",
+          () =>
+            managementUI(managementContext(content)).confirm(
+              "Hủy lượt đặt",
+              "Lý do được lưu trong lịch sử để khách biết. Lượt đặt đã bắt đầu hoặc chưa rõ kết quả START sẽ được giữ.",
+              async (reason) => {
+                await api(
+                  `/operator/bookings/${encodeURIComponent(id)}/cancel`,
+                  {
+                    method: "POST",
+                    body: { expectedVersion: b.version, reason },
+                  },
+                );
+                await viewSale(id);
+              },
+            ),
+          "danger",
+        ),
+      );
+    if (data.invoice && data.canVerifyPayment)
+      for (const attempt of data.paymentAttempts || [])
+        section.append(
+          button("Đối soát lần thanh toán", () =>
+            reconcileAttempt(
+              managementContext(content),
+              data.invoice,
+              attempt,
+              () => viewSale(id),
+            ),
+          ),
+        );
     content.append(
       button("Làm mới giao dịch", () => viewSale(id), "secondary"),
     );
@@ -1185,6 +1345,38 @@ async function viewSale(id) {
     if (version === state.dialogVersion) showError(error, $("#dialog-content"));
   }
 }
+installManagement();
+$("#register-toggle").addEventListener("click", () => {
+  const form = $("#register-form");
+  form.hidden = !form.hidden;
+  if (!form.hidden) form.elements.identifier.focus();
+});
+$("#register-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  await withBusyButton(
+    form.querySelector("button[type=submit]"),
+    async () => {
+      $("#register-error").textContent = "";
+      await api("/auth/register", {
+        method: "POST",
+        body: {
+          identifier: form.elements.identifier.value,
+          password: form.elements.password.value,
+        },
+      });
+      $("#login-form").elements.identifier.value =
+        form.elements.identifier.value;
+      form.elements.password.value = "";
+      form.hidden = true;
+      $("#login-error").textContent = "Đã tạo tài khoản. Bạn có thể đăng nhập.";
+      $("#login-form").elements.password.focus();
+    },
+    (error) => {
+      $("#register-error").textContent = errorMessage(error);
+    },
+  );
+});
 $("#login-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   $("#login-error").textContent = "";

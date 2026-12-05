@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { beginWindow, control } from "./fixture.mjs";
 
 const base = process.env.P1_URL || "http://localhost:3000";
 const items = (value) =>
@@ -59,26 +59,6 @@ async function until(read, accept, description) {
 
 // Test fixture only: a booking whose window has just begun avoids a real half-hour wait.
 // Run this suite on the local demo/test database, before adding personal demo data.
-function beginWindow(bookingId) {
-  assert.match(bookingId, /^[a-zA-Z0-9-]+$/);
-  execFileSync(
-    "docker",
-    [
-      "compose",
-      "exec",
-      "-T",
-      "mysql",
-      "env",
-      "MYSQL_PWD=local_operations_only",
-      "mysql",
-      "-uoperations_app",
-      "operations",
-      "-e",
-      `UPDATE booking SET start_at=FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(UTC_TIMESTAMP())/1800)*1800) WHERE booking_id='${bookingId}'`,
-    ],
-    { stdio: "pipe" },
-  );
-}
 
 test(
   "P1 connects customer, both charger sources, billing and operator with conflict protection",
@@ -139,7 +119,7 @@ test(
         bookingId,
       );
       assert.equal((await other("/bookings/" + bookingId)).status, 404);
-      beginWindow(bookingId);
+      await beginWindow(bookingId);
       let quote = await customer("/bookings/" + bookingId + "/start-quote");
       assert.equal(quote.status, 200, JSON.stringify(quote));
       if (portId === "port-a-1") {
@@ -183,17 +163,13 @@ test(
       assert.equal(charging.body.canRequestStop, true);
       assert.equal(charging.body.stopRequested, false);
       if (portId === "port-a-1") {
-        execFileSync("docker", ["compose", "restart", "operations"], {
-          stdio: "pipe",
-        });
+        control("restart", "operations");
         await until(
           () => customer("/sessions/" + sessionId),
           (x) => x.status === 200 && x.body.status === "CHARGING",
           "Session not recovered after restart",
         );
-        execFileSync("docker", ["compose", "stop", "billing"], {
-          stdio: "pipe",
-        });
+        control("stop", "billing");
       }
       await pause(2000);
       assert.equal(
@@ -212,10 +188,7 @@ test(
       );
       assert.equal(completed.body.canRequestStop, false);
       assert.equal(completed.body.stopRequested, true);
-      if (portId === "port-a-1")
-        execFileSync("docker", ["compose", "start", "billing"], {
-          stdio: "pipe",
-        });
+      if (portId === "port-a-1") control("start", "billing");
       const invoiceResult = await until(
         () => customer("/sessions/" + sessionId + "/invoice"),
         (x) => x.body.invoiceState === "AVAILABLE",

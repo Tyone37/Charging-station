@@ -20,3 +20,93 @@ test("one rejected proof is retained without blocking other ports or heartbeats"
   assert.equal(restored.state.events[0].rejectedStatus, 409);
   assert.equal(restored.state.events[1].delivered, true);
 });
+
+test("an obsolete binding heartbeat is quarantined while later heartbeat and STOP proof progress", async () => {
+  const file = join(
+    mkdtempSync(join(tmpdir(), "ev-binding-delivery-")),
+    "state.json",
+  );
+  const sim = new Simulator({ source: "charger-a", file });
+  const bodies = [
+    {
+      eventId: "obsolete",
+      eventType: "HEARTBEAT",
+      portId: "removed-port",
+      deviceId: "removed-device",
+    },
+    {
+      eventId: "current",
+      eventType: "HEARTBEAT",
+      portId: "current-port",
+      deviceId: "current-device",
+    },
+    {
+      eventId: "stop-proof",
+      eventType: "STOP_RESULT",
+      portId: "current-port",
+      deviceId: "current-device",
+      sessionId: "session",
+      commandId: "stop",
+      outcome: "SUCCEEDED",
+      energyWh: "25",
+      final: true,
+    },
+  ];
+  sim.state.events = bodies.map((body) => ({ body, delivered: false }));
+  const sent = [];
+  await flushEvents(sim, async (body) => {
+    sent.push(body.eventId);
+    return new Response(
+      JSON.stringify(
+        body.eventId === "obsolete"
+          ? { code: "SOURCE_BINDING_MISMATCH" }
+          : { accepted: true },
+      ),
+      { status: body.eventId === "obsolete" ? 403 : 200 },
+    );
+  });
+  assert.deepEqual(sent, ["obsolete", "current", "stop-proof"]);
+  const restored = new Simulator({ source: "charger-a", file });
+  assert.deepEqual(
+    restored.state.events.map((e) => e.body),
+    bodies,
+  );
+  assert.deepEqual(
+    restored.state.events.map((e) => e.delivered),
+    [true, true, true],
+  );
+  assert.equal(restored.state.events[0].rejectedStatus, 403);
+  assert.equal(restored.state.events[1].rejectedStatus, undefined);
+  assert.equal(restored.state.events[2].rejectedStatus, undefined);
+});
+
+test("unknown binding authorization failures remain pending and retain the remaining queue", async () => {
+  for (const [status, raw] of [
+    [403, JSON.stringify({ code: "ACCESS_DENIED" })],
+    [403, JSON.stringify({})],
+    [403, "not-json"],
+    [401, JSON.stringify({ code: "SOURCE_BINDING_MISMATCH" })],
+  ]) {
+    const file = join(
+      mkdtempSync(join(tmpdir(), "ev-auth-delivery-")),
+      "state.json",
+    );
+    const sim = new Simulator({ source: "charger-a", file });
+    sim.state.events = [
+      { body: { eventId: "retry" }, delivered: false },
+      { body: { eventId: "later" }, delivered: false },
+    ];
+    sim.save();
+    const sent = [];
+    await flushEvents(sim, async (body) => {
+      sent.push(body.eventId);
+      return new Response(raw, { status });
+    });
+    assert.deepEqual(sent, ["retry"]);
+    const restored = new Simulator({ source: "charger-a", file });
+    assert.deepEqual(restored.state.events, [
+      { body: { eventId: "retry" }, delivered: false },
+      { body: { eventId: "later" }, delivered: false },
+    ]);
+  }
+});

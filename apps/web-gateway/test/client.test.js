@@ -2,6 +2,39 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApiClient, withBusyButton } from "../public/client.js";
 
+test("account password never enters persistent intent storage, while in-page retry keeps its key", async () => {
+  const storageCalls = [],
+    keys = [];
+  let fail = true;
+  const client = createApiClient({
+    getUser: () => ({ accountId: "admin", csrfToken: "csrf" }),
+    onSessionExpired() {},
+    storage: {
+      getItem: (...args) => storageCalls.push(args),
+      setItem: (...args) => storageCalls.push(args),
+      removeItem: (...args) => storageCalls.push(args),
+    },
+    fetchImpl: async (_url, request) => {
+      keys.push(request.headers["Idempotency-Key"]);
+      if (fail) {
+        fail = false;
+        throw new Error("lost");
+      }
+      return new Response("{}", { status: 201 });
+    },
+  });
+  const options = {
+    method: "POST",
+    body: { identifier: "manager", password: "private!" },
+  };
+  await assert.rejects(client("/admin/accounts", options), {
+    code: "NETWORK_ERROR",
+  });
+  await client("/admin/accounts", options);
+  assert.deepEqual(storageCalls, []);
+  assert.equal(keys[0], keys[1]);
+});
+
 test("ambiguous write retry survives a client reload and reuses the same intent key", async () => {
   const saved = new Map();
   const calls = [];

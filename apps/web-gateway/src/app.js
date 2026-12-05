@@ -1,6 +1,7 @@
 import express from "express";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { auditPage } from "./audit.js";
 
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url));
 const sameSecret = (a, b) =>
@@ -27,6 +28,36 @@ const operationsRoutes = [
   ["GET", /^\/operator\/stations$/],
   ["POST", /^\/operator\/stations\/[^/]+\/tariffs$/],
   ["GET", /^\/operator\/sales$/],
+  ["GET", /^\/admin\/stations\/[^/]+\/grants$/],
+  ["GET", /^\/admin\/stations$/],
+  ["GET", /^\/operator\/stations\/[^/]+\/config$/],
+  ["POST", /^\/admin\/stations\/[^/]+\/grants\/[^/]+$/],
+  ["POST", /^\/operator\/stations$/],
+  ["POST", /^\/operator\/stations\/[^/]+\/(?:update|activate|pillars)$/],
+  ["POST", /^\/operator\/pillars\/[^/]+\/(?:update|activate|ports)$/],
+  ["POST", /^\/operator\/ports\/[^/]+\/(?:update|activate)$/],
+  ["POST", /^\/operator\/changes\/(?:preview|commit)$/],
+  ["GET", /^\/operator\/maintenance$/],
+  ["POST", /^\/operator\/maintenance\/[^/]+\/restore$/],
+  ["POST", /^\/operator\/bookings\/[^/]+\/cancel$/],
+  ["GET", /^\/operator\/incidents(?:\/[^/]+)?$/],
+  [
+    "POST",
+    /^\/operator\/incidents\/[^/]+\/(?:assign|evidence|source-refresh|resolve)$/,
+  ],
+  ["POST", /^\/operator\/sessions\/[^/]+\/stop$/],
+];
+const identityRoutes = [
+  ["GET", /^\/admin\/accounts$/],
+  ["POST", /^\/admin\/accounts$/],
+  ["POST", /^\/admin\/accounts\/[^/]+\/(?:access|lock|unlock)$/],
+];
+const billingRoutes = [
+  ["GET", /^\/operator\/collections\/summary$/],
+  [
+    "POST",
+    /^\/operator\/payment-attempts\/[^/]+\/(?:evidence\/refresh|reconcile)$/,
+  ],
 ];
 export function createApp({
   upstream,
@@ -54,7 +85,14 @@ export function createApp({
       if (
         key.startsWith("x-internal-") ||
         key === "x-account-id" ||
-        key === "x-role"
+        [
+          "x-role",
+          "x-auth-version",
+          "x-station-create",
+          "x-audit-read",
+          "x-correlation-id",
+          "x-service-name",
+        ].includes(key)
       )
         delete req.headers[key];
     next();
@@ -94,6 +132,10 @@ export function createApp({
     "X-Internal-Key": internalKey,
     "X-Account-Id": user.accountId,
     "X-Role": user.role,
+    "X-Auth-Version": String(user.authVersion || 0),
+    "X-Station-Create": user.flags?.stationCreate === true ? "true" : "false",
+    "X-Audit-Read": user.flags?.auditRead === true ? "true" : "false",
+    "X-Service-Name": "gateway",
     "X-Correlation-Id": req.correlationId,
     ...(req.get("Idempotency-Key")
       ? { "Idempotency-Key": req.get("Idempotency-Key") }
@@ -129,9 +171,26 @@ export function createApp({
     const result = await identity(req, "/api/v1/auth/login", req.body);
     res.set("Cache-Control", "no-store");
     if (result.status !== 200) return reply(req, res, result);
-    const { token, expiresAt, accountId, role, csrfToken } = result.body;
+    const { token, expiresAt, accountId, role, csrfToken, authVersion, flags } =
+      result.body;
     res.set("Set-Cookie", cookie(token, expiresAt));
-    return res.json({ accountId, role, csrfToken });
+    return res.json({ accountId, role, csrfToken, authVersion, flags });
+  });
+  app.post("/api/v1/auth/register", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    if (!sourceOkay(req))
+      return error(
+        req,
+        res,
+        403,
+        "SOURCE_REJECTED",
+        "Nguồn yêu cầu không hợp lệ.",
+      );
+    return reply(
+      req,
+      res,
+      await identity(req, "/api/v1/auth/register", req.body),
+    );
   });
   app.use("/api/v1", async (req, res, next) => {
     res.set("Cache-Control", "no-store");
@@ -186,6 +245,37 @@ export function createApp({
     if (result.status < 400) res.set("Set-Cookie", cookie("", 0));
     reply(req, res, result);
   });
+  app.get("/api/v1/admin/audit", async (req, res) => {
+    if (req.user.role !== "ADMIN" || req.user.flags?.auditRead !== true)
+      return error(
+        req,
+        res,
+        403,
+        "ACCESS_DENIED",
+        "Bạn chưa được cấp quyền tra cứu nhật ký.",
+      );
+    try {
+      res.json(
+        await auditPage({
+          query: req.query,
+          actorId: req.user.accountId,
+          internalKey,
+          read: (service, query) =>
+            upstream(service, `/internal/v1/audit?${query}`, {
+              headers: context(req, req.user),
+            }),
+        }),
+      );
+    } catch (e) {
+      return error(
+        req,
+        res,
+        e.status || 503,
+        e.code || "DEPENDENCY_UNAVAILABLE",
+        e.message,
+      );
+    }
+  });
   async function invoiceFor(req, session, includeAttempts = false) {
     const eligible =
       session &&
@@ -239,18 +329,24 @@ export function createApp({
   app.use("/api/v1", async (req, res) => {
     const suffix = req.path;
     const isBilling =
-      ["GET", "POST"].includes(req.method) &&
-      /^\/invoices\/[^/]+\/payment-attempts$/.test(suffix);
+      (["GET", "POST"].includes(req.method) &&
+        /^\/invoices\/[^/]+\/payment-attempts$/.test(suffix)) ||
+      billingRoutes.some(
+        ([method, pattern]) => method === req.method && pattern.test(suffix),
+      );
+    const isIdentity = identityRoutes.some(
+      ([method, pattern]) => method === req.method && pattern.test(suffix),
+    );
     const isOperations = operationsRoutes.some(
       ([method, pattern]) => method === req.method && pattern.test(suffix),
     );
-    if (!isBilling && !isOperations)
+    if (!isBilling && !isOperations && !isIdentity)
       return error(req, res, 404, "NOT_FOUND", "Không tìm thấy tài nguyên.");
     const query = req.originalUrl.includes("?")
       ? req.originalUrl.slice(req.originalUrl.indexOf("?"))
       : "";
     const result = await upstream(
-      isBilling ? "billing" : "operations",
+      isBilling ? "billing" : isIdentity ? "identity" : "operations",
       `/api/v1${suffix}${query}`,
       {
         method: req.method,
