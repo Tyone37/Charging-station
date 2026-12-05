@@ -2,6 +2,7 @@ import http from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Simulator } from "./simulator.js";
 import { flushEvents } from "./delivery.js";
+import { fetchBindings, applyBindings } from "./bindings.js";
 
 const source = process.env.SOURCE_ID || "charger-a";
 const internalKey = process.env.INTERNAL_KEY;
@@ -14,7 +15,7 @@ const simulator = new Simulator({
   speed: Number(process.env.SIM_SPEED || 1),
   paymentOutcome: process.env.PAYMENT_OUTCOME || "SUCCEEDED",
 });
-const devices =
+const seedDevices =
   source === "charger-a"
     ? [["device-a-1", "port-a-1"]]
     : source === "charger-b"
@@ -74,6 +75,22 @@ const server = http.createServer(async (req, res) => {
           return reply(413, { code: "PAYLOAD_TOO_LARGE" });
       }
       const input = JSON.parse(raw);
+      if (source !== "payment" && !simulator.state.commands[id]) {
+        const known = simulator.state.bindingSnapshot?.bindings;
+        const retained = simulator.state.sessions[input.sessionId];
+        if (
+          known &&
+          !known.some(
+            (b) => b.deviceId === input.deviceId && b.portId === input.portId,
+          ) &&
+          !(
+            input.kind === "STOP" &&
+            retained?.deviceId === input.deviceId &&
+            retained?.portId === input.portId
+          )
+        )
+          return reply(403, { code: "SOURCE_BINDING_MISMATCH" });
+      }
       return reply(
         source === "payment" ? 200 : 202,
         source === "payment"
@@ -136,6 +153,10 @@ async function deliver() {
 setInterval(
   () => {
     if (Date.now() - lastHeartbeat >= 10000) {
+      const snapshot = simulator.state.bindingSnapshot;
+      const devices = snapshot
+        ? snapshot.bindings.map((b) => [b.deviceId, b.portId])
+        : seedDevices;
       for (const [deviceId, portId] of devices)
         simulator.event({ deviceId, portId, sequence: 0 }, "HEARTBEAT");
       lastHeartbeat = Date.now();
@@ -148,3 +169,28 @@ setInterval(
 server.listen(Number(process.env.PORT || 4001), "0.0.0.0", () =>
   console.log(`${source} ready`),
 );
+
+let refreshingBindings = false;
+async function refreshBindings() {
+  if (source === "payment" || refreshingBindings) return;
+  refreshingBindings = true;
+  try {
+    const data = await fetchBindings({
+      source,
+      key: sourceKey,
+      url:
+        process.env.OPERATIONS_URL ||
+        process.env.CALLBACK_URL ||
+        "http://operations:3002",
+    });
+    applyBindings(simulator, data);
+  } catch (error) {
+    console.error("Binding refresh awaiting retry:", error.message);
+  } finally {
+    refreshingBindings = false;
+  }
+}
+if (source !== "payment") {
+  void refreshBindings();
+  setInterval(() => void refreshBindings(), 10000);
+}

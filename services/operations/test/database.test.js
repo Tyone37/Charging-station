@@ -62,31 +62,35 @@ test(
       startAt: iso(a),
       endAt: iso(b),
     });
-    await rows(pool, "INSERT INTO station VALUES (?,?,?,?,?,?,?)", [
-      stationId,
-      "Test",
-      "Test",
-      10,
-      106,
-      "AVAILABLE",
-      1,
-    ]);
+    await rows(
+      pool,
+      "INSERT INTO station(station_id,name,address,latitude,longitude,service_status,tariff_revision) VALUES (?,?,?,?,?,?,?)",
+      [stationId, "Test", "Test", 10, 106, "AVAILABLE", 1],
+    );
     for (let day = 0; day < 7; day++)
       await rows(pool, "INSERT INTO opening_window VALUES (?,?,0,1440)", [
         stationId,
         day,
       ]);
-    await rows(pool, "INSERT INTO station_grant VALUES (?,?)", [
-      manager.id,
-      stationId,
-    ]);
+    await rows(
+      pool,
+      "INSERT INTO station_grant(account_id,station_id) VALUES (?,?)",
+      [manager.id, stationId],
+    );
+    await rows(
+      pool,
+      "INSERT INTO pillar(pillar_id,station_id,code,label,service_status,created_at) VALUES(?,?,?,'Test','AVAILABLE',?)",
+      [`${stationId}-pillar`, stationId, `${stationId}-pillar`, sqlTime(clock)],
+    );
     for (let i = 0; i < 2; i++)
       await rows(
         pool,
-        "INSERT INTO port(port_id,station_id,label,connector_type,rated_power_w,source_id,device_id) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO port(port_id,station_id,pillar_id,code,label,connector_type,rated_power_w,source_id,device_id) VALUES (?,?,?,?,?,?,?,?,?)",
         [
           ports[i],
           stationId,
+          `${stationId}-pillar`,
+          ports[i],
           `Port ${i}`,
           "Type2",
           "7200",

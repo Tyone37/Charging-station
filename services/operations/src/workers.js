@@ -8,6 +8,7 @@ export class Workers {
     this.events = events;
     this.pool = ops.pool;
     this.env = env;
+    if (ops.management) ops.management.workers = this;
     this.fetch = fetchImpl;
     this.instanceId = env.INSTANCE_ID || `operations-${randomUUID()}`;
     this.registry = (env.REGISTRY_URL || "http://registry:8082").replace(
@@ -112,8 +113,7 @@ export class Workers {
       method,
       ...(payload ? { body: JSON.stringify(payload) } : {}),
     });
-    if (response.status === 404) return null;
-    if (!response.ok)
+    if (!response.ok && response.status !== 404)
       throw new Error(`Charger ${method} HTTP ${response.status}`);
     const raw = Buffer.from(await response.arrayBuffer()),
       headers = Object.fromEntries(response.headers.entries());
@@ -126,6 +126,7 @@ export class Workers {
       this.ops.now(),
     );
     if (actual !== source) throw new Error("Charger response source mismatch");
+    if (response.status === 404) return null;
     return JSON.parse(raw.toString("utf8"));
   }
   async deliverCommand(item) {
@@ -274,12 +275,13 @@ export class Workers {
           await this.ops.queueCommand(c, s, "STOP", "BOOKING_ENDED");
         if (
           !s.started_at &&
+          s.pending_reason !== "AWAITING_START_PROOF" &&
           now - new Date(s.accepted_at).getTime() >
             Number(this.env.COMMAND_WAIT_MS || 10000)
         )
           await rows(
             c,
-            "UPDATE charging_session SET status='VERIFY_PENDING',pending_reason='AWAITING_START_PROOF' WHERE session_id=?",
+            "UPDATE charging_session SET version=version+1,status='VERIFY_PENDING',pending_reason='AWAITING_START_PROOF' WHERE session_id=?",
             [s.session_id],
           );
         if (s.started_at && s.status === "STOP_PENDING") {
@@ -295,8 +297,29 @@ export class Workers {
           )
             await rows(
               c,
-              "UPDATE charging_session SET status='VERIFY_PENDING',pending_reason='AWAITING_STOP_PROOF' WHERE session_id=?",
+              "UPDATE charging_session SET version=version+1,status='VERIFY_PENDING',pending_reason='AWAITING_STOP_PROOF' WHERE session_id=?",
               [s.session_id],
+            );
+        }
+        if (this.ops.management) {
+          const current = await one(
+            c,
+            "SELECT * FROM charging_session WHERE session_id=?",
+            [s.session_id],
+          );
+          if (
+            current.status === "VERIFY_PENDING" &&
+            !current.needs_review &&
+            current.pending_reason
+          )
+            await this.ops.management.ensureIssue(
+              c,
+              current,
+              current.pending_reason,
+              "MISSING_PROOF",
+              current.pending_reason,
+              true,
+              true,
             );
         }
       });
@@ -324,7 +347,7 @@ export class Workers {
         if (uncertain) return;
         await rows(
           c,
-          "UPDATE booking SET status='EXPIRED' WHERE booking_id=?",
+          "UPDATE booking SET version=version+1,status='EXPIRED' WHERE booking_id=?",
           [b.booking_id],
         );
         await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [
@@ -344,6 +367,10 @@ export class Workers {
       if (!this.running) return;
       try {
         await this.deadlines();
+        if (this.ops.management) {
+          await this.ops.management.sweep();
+          await this.ops.management.drain();
+        }
         await this.deliver();
       } catch (error) {
         this.log(error, "delivery");
