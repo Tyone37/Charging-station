@@ -2,7 +2,6 @@ name: CI and delivery
 
 on:
   pull_request:
-    branches: [develop, main]
   push:
     branches: [develop, main]
 
@@ -33,6 +32,10 @@ jobs:
               mysql --protocol=TCP -h 127.0.0.1 -u "${schema}_app" \
               --database "$schema" -e 'SELECT 1'
           done
+          docker compose exec -T mysql env "MYSQL_PWD=$MYSQL_ROOT_PASSWORD" \
+            mysql -uroot -e "CREATE DATABASE identity_upgrade; GRANT ALL ON identity_upgrade.* TO 'identity_app'@'%'; CREATE DATABASE billing_tests; GRANT ALL ON billing_tests.* TO 'billing_app'@'%'; CREATE DATABASE billing_upgrade; GRANT ALL ON billing_upgrade.* TO 'billing_app'@'%';"
+        env:
+          MYSQL_ROOT_PASSWORD: local_root_only
 
       - uses: actions/setup-node@v7
         if: hashFiles('**/package.json') != ''
@@ -61,6 +64,7 @@ jobs:
           OPS_TEST_DB: "1"
           RUN_DB_TESTS: "true"
           DB_ALLOW_PUBLIC_KEY_RETRIEVAL: "true"
+          IDENTITY_UPGRADE_DB: identity_upgrade
         run: |
           DB_NAME=operations DB_USER=operations_app DB_PASSWORD=local_operations_only npm test --prefix services/operations
           DB_NAME=identity DB_USER=identity_app DB_PASSWORD=local_identity_only npm test --prefix services/identity
@@ -82,16 +86,26 @@ jobs:
             )
           done < <(git ls-files -z -- ':(glob)**/pom.xml')
 
+      - name: Verify Billing races and upgrades on MySQL 8.4
+        working-directory: services/billing
+        env:
+          BILLING_MYSQL_TEST: "1"
+          BILLING_TEST_JDBC_URL: jdbc:mysql://127.0.0.1:3307/billing_tests?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC
+          BILLING_UPGRADE_JDBC_URL: jdbc:mysql://127.0.0.1:3307/billing_upgrade?useSSL=false&allowPublicKeyRetrieval=true&connectionTimeZone=UTC
+        run: bash ./mvnw --batch-mode verify
+
       - name: Note bootstrap coverage
         if: hashFiles('**/package.json', '**/pom.xml') == ''
         run: echo 'No Node or Maven project yet. This run checks MySQL bootstrap only.' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Run the complete P1 demo and end-to-end test
+      - name: Run P1 and P2 end-to-end tests sequentially
         env:
           RUN_E2E: "1"
         run: |
           docker compose up -d --build --wait --wait-timeout 240
           node --test tests/end-to-end/p1.test.mjs
+          docker compose -f compose.yaml -f compose.e2e-manual.yaml up -d --wait --wait-timeout 120 billing payment
+          E2E_MANUAL_PAYMENT=1 node --test tests/end-to-end/p2.test.mjs
       - name: Show MySQL logs on failure
         if: failure()
         run: docker compose logs --tail=100
