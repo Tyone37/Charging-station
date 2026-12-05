@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { createPool, rows } from "../src/db.js";
+import { createPool, migrate, rows } from "../src/db.js";
 import { Management } from "../src/management.js";
 
 const admin = { id: "audit-admin", role: "ADMIN", auditRead: true };
@@ -77,9 +77,13 @@ test("audit retains numeric database ID order instead of sorting 10 before 2", a
 test(
   "MySQL audit keysets preserve exact microseconds, numeric IDs, scope filters and metadata",
   { skip: process.env.OPS_TEST_DB !== "1" },
-  async () => {
-    const pool = createPool(),
-      c = await pool.getConnection(),
+  async (t) => {
+    const pool = createPool();
+    t.after(() => pool.end());
+    // Each SQL test must bootstrap its own prerequisites on an empty schema;
+    // files run concurrently, so another suite's migration cannot be assumed.
+    await migrate(pool);
+    const c = await pool.getConnection(),
       prefix = `audit-${randomUUID()}`;
     // A session-local fixture shadows audit_log only on this connection. It never
     // changes persistent audit history, AUTO_INCREMENT, or another test's rows.
@@ -240,7 +244,6 @@ test(
     } finally {
       if (temporary) await c.query("DROP TEMPORARY TABLE audit_log");
       c.release();
-      await pool.end();
     }
   },
 );
