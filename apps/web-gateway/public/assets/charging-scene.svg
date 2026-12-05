@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="500" viewBox="0 0 860 500" fill="none">
+  <title>Một điểm dừng sạc trên hành trình</title>
+  <!-- A single illustrated charging bay, rather than a simulated map. -->
+  <path d="M-36 360H64c75 0 90-70 155-70h122c62 0 66 107 138 107h69c67 0 66-78 134-78h207" stroke="#B4D58E" stroke-width="98"/>
+  <path d="M-36 360H64c75 0 90-70 155-70h122c62 0 66 107 138 107h69c67 0 66-78 134-78h207" stroke="#F4F8EC" stroke-width="2" stroke-dasharray="13 13"/>
+  <path d="M101 112c86 0 129 48 203 48h108c72 0 89-69 158-69h83" stroke="#A0C679" stroke-width="2"/>
+  <circle cx="101" cy="112" r="6" fill="#F4F8EC" stroke="#175C42" stroke-width="3"/>
+  <circle cx="653" cy="91" r="6" fill="#175C42"/>
+  <!-- Low planting follows the road, leaving the charging space clear. -->
+  <path d="M75 238c-24-39-19-68 12-86 17 32 13 60-12 86Z" fill="#85B661"/>
+  <path d="M75 238c-3-38-22-57-55-57 0 31 18 50 55 57Z" fill="#175C42"/>
+  <path d="M75 237 66 202" stroke="#E0EECF" stroke-width="2" stroke-linecap="round"/>
+  <path d="M738 229c-17-33-11-58 18-73 11 30 5 54-18 73Z" fill="#7FAF60"/>
+  <path d="M738 229c1-30 18-48 48-48-4 29-20 45-48 48Z" fill="#175C42"/>
+  <path d="m739 225 19-26" stroke="#E0EECF" stroke-width="2" stroke-linecap="round"/>
+  <!-- Elevated bay, with a deliberately quiet cut-paper perspective. -->
+  <path d="m179 268 161-91 374 147-161 96-374-152Z" fill="#739E59"/>
+  <path d="m179 255 161-91 374 147-161 96-374-152Z" fill="#EDF4DF"/>
+  <path d="m179 255 374 152v13L179 268v-13Z" fill="#C0D2A6"/>
+  <path d="m553 407 161-96v13l-161 96v-13Z" fill="#A5C18D"/>
+  <path d="m293 257 65-37 274 107-66 39-273-109Z" stroke="#A0BF84" stroke-width="2"/>
+  <path d="m333 275 245 96M626 301l42 16" stroke="#C0D2A6" stroke-width="2"/>
+  <!-- Charger: leaf shell, forest display and a cable connected to the car. -->
+  <path d="m242 244 36-20 46 18-36 21-46-19Z" fill="#8FB371"/>
+  <path d="M242 128v116l46 19V147l-46-19Z" fill="#175C42"/>
+  <path d="m288 147 36-20v115l-36 21V147Z" fill="#0D4935"/>
+  <path d="m242 128 36-20 46 19-36 20-46-19Z" fill="#397B52"/>
+  <path d="m249 140 31 13v49l-31-13v-49Z" fill="#D9EDB5"/>
+  <path d="m265 151-10 15 8 3-4 15 13-18-8-3 1-12Z" fill="#175C42"/>
+  <path d="m252 214 25 10" stroke="#A8CE84" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="260" cy="206" r="3" fill="#D9EDB5"/>
+  <!-- Vehicle. The profile is lifted from the bay so the wheels stay legible. -->
+  <ellipse cx="496" cy="323" rx="135" ry="31" fill="#AFC49A"/>
+  <path d="m365 254 61-40 110 9 80 57 28 10v38l-39 26-231-71-9-29Z" fill="#0D4935"/>
+  <path d="m370 245 48-37c12-9 25-12 39-9l71 14c11 2 21 7 30 15l58 44 25 17-39 24-237-61 5-7Z" fill="#FCFFF6"/>
+  <path d="m365 252 237 61v37l-235-71-2-27Z" fill="#DCE8D0"/>
+  <path d="m602 313 39-24v37l-39 24v-37Z" fill="#BED2AD"/>
+  <path d="m401 238 34-25c5-4 11-5 18-4l71 14c7 1 14 5 20 10l43 34-39 21-147-50Z" fill="#47795C"/>
+  <path d="m467 213-20 40M544 234l-21 45" stroke="#FCFFF6" stroke-width="6"/>
+  <path d="m401 238 146 50 40-21" stroke="#175C42" stroke-width="2"/>
+  <path d="m446 262 1 46M526 283v48" stroke="#A9C09A" stroke-width="2"/>
+  <path d="m457 272 13 4M535 295l13 4" stroke="#47795C" stroke-width="3" stroke-linecap="round"/>
+  <path d="m375 255 15 4v8l-15-4v-8Z" fill="#D9EDB5"/>
+  <path d="m612 311 18-11v7l-18 11v-7Z" fill="#F8FFF0"/>
+  <path d="m613 330 14-9" stroke="#47795C" stroke-width="3" stroke-linecap="round"/>
+  <path d="M412 284c14 4 23 16 23 29 0 14-10 22-23 18-14-4-24-16-24-29 0-14 10-22 24-18Z" fill="#173F31"/>
+  <path d="M412 295c8 2 13 9 13 17s-6 12-13 10c-8-2-14-10-14-17s6-12 14-10Z" fill="#F1F7E7"/>
+  <path d="M565 326c14 4 23 16 23 29 0 14-10 22-23 18-14-4-24-16-24-29 0-14 10-22 24-18Z" fill="#173F31"/>
+  <path d="M565 337c8 2 13 9 13 17s-6 12-13 10c-8-2-14-10-14-17s6-12 14-10Z" fill="#F1F7E7"/>
+  <path d="M315 177c30 12 17 53 34 68 7 7 15 10 27 13" stroke="#0D4935" stroke-width="7" stroke-linecap="round"/>
+  <path d="m373 251 10 4v12l-10-4v-12Z" fill="#397B52"/>
+  <!-- Small bay markers echo the charging connector, without made-up data. -->
+  <path d="m465 365 11-6 17 6-11 7-17-7Z" fill="#175C42"/>
+  <path d="m483 372-1 8" stroke="#175C42" stroke-width="3" stroke-linecap="round"/>
+  <path d="m683 394 30-17M696 404l30-17" stroke="#7DA764" stroke-width="2" stroke-linecap="round"/>
+  <path d="m147 183 19-11M153 194l19-11" stroke="#96BC76" stroke-width="2" stroke-linecap="round"/>
+</svg>

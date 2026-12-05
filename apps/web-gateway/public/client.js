@@ -1,7 +1,8 @@
 export async function withBusyButton(el, action, onError) {
   if (el.disabled) return;
-  const old = el.textContent;
+  const children = [...el.childNodes];
   el.disabled = true;
+  el.setAttribute("aria-busy", "true");
   el.textContent = "Đang xử lý…";
   try {
     await action();
@@ -10,8 +11,9 @@ export async function withBusyButton(el, action, onError) {
   } finally {
     if (el.isConnected) {
       el.disabled = false;
-      el.textContent = old;
+      el.replaceChildren(...children);
     }
+    el.removeAttribute("aria-busy");
   }
 }
 

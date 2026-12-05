@@ -94,6 +94,18 @@ test(
       startAt: start.toISOString(),
       endAt: end.toISOString(),
     };
+    await until(
+      () => customer("/stations/station-1"),
+      (x) =>
+        x.status === 200 &&
+        ["port-a-1", "port-b-1"].every((id) =>
+          x.body.ports?.some(
+            (port) =>
+              port.portId === id && !port.disconnected && port.readyToStart,
+          ),
+        ),
+      "Charger sources have not supplied fresh heartbeat signals",
+    );
     const race = await Promise.all([
       customer("/bookings", { method: "POST", body: bookingBody }),
       other("/bookings", { method: "POST", body: bookingBody }),
@@ -163,11 +175,13 @@ test(
       });
       assert.equal(started.status, 202, JSON.stringify(started));
       const sessionId = started.body.sessionId;
-      await until(
+      const charging = await until(
         () => customer("/sessions/" + sessionId),
         (x) => x.body.status === "CHARGING",
         "START not confirmed",
       );
+      assert.equal(charging.body.canRequestStop, true);
+      assert.equal(charging.body.stopRequested, false);
       if (portId === "port-a-1") {
         execFileSync("docker", ["compose", "restart", "operations"], {
           stdio: "pipe",
@@ -191,11 +205,13 @@ test(
         ).status,
         202,
       );
-      await until(
+      const completed = await until(
         () => customer("/sessions/" + sessionId),
         (x) => ["COMPLETED", "INTERRUPTED"].includes(x.body.status),
         "Session not finalized",
       );
+      assert.equal(completed.body.canRequestStop, false);
+      assert.equal(completed.body.stopRequested, true);
       if (portId === "port-a-1")
         execFileSync("docker", ["compose", "start", "billing"], {
           stdio: "pipe",

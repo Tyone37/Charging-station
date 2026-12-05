@@ -171,6 +171,165 @@ test(
           [s, kind],
         )
       ).command_id;
+    const heartbeat = async (index = 0) =>
+      events.process(
+        index ? "charger-b" : "charger-a",
+        event(undefined, {
+          eventType: "HEARTBEAT",
+          portId: ports[index],
+          deviceId: `${prefix}-device-${index}`,
+        }),
+      );
+
+    await t.test(
+      "offline booking and START reject without durable side effects; committed retries survive disconnection",
+      async () => {
+        const a = customer(13);
+        const sideEffects = async () => ({
+          bookings: (
+            await rows(
+              pool,
+              "SELECT booking_id FROM booking WHERE customer_id=?",
+              [a.id],
+            )
+          ).length,
+          slots: (
+            await rows(
+              pool,
+              "SELECT slot_start FROM booking_slot WHERE customer_id=?",
+              [a.id],
+            )
+          ).length,
+          sessions: (
+            await rows(
+              pool,
+              "SELECT session_id FROM charging_session WHERE customer_id=?",
+              [a.id],
+            )
+          ).length,
+          holds: (
+            await rows(
+              pool,
+              "SELECT h.port_id FROM port_hold h JOIN charging_session s ON s.session_id=h.session_id WHERE s.customer_id=?",
+              [a.id],
+            )
+          ).length,
+          commands: (
+            await rows(
+              pool,
+              "SELECT d.command_id FROM device_command d JOIN charging_session s ON s.session_id=d.session_id WHERE s.customer_id=?",
+              [a.id],
+            )
+          ).length,
+          outbox: (
+            await rows(
+              pool,
+              "SELECT o.outbox_id FROM outbox o JOIN device_command d ON d.command_id=o.aggregate_id JOIN charging_session s ON s.session_id=d.session_id WHERE s.customer_id=?",
+              [a.id],
+            )
+          ).length,
+          receipts: (
+            await rows(
+              pool,
+              "SELECT operation FROM request_receipt WHERE actor=?",
+              [a.id],
+            )
+          ).length,
+        });
+        const setSignal = (value) =>
+          rows(pool, "UPDATE port SET last_signal_at=? WHERE port_id=?", [
+            value,
+            ports[1],
+          ]);
+        const detail = () =>
+          ops.stationDetail(stationId, {
+            startAt: iso(start),
+            endAt: iso(end),
+          });
+        const empty = await sideEffects();
+        for (const signal of [null, sqlTime(clock - 120001)]) {
+          await setSignal(signal);
+          const p = (await detail()).ports.find((p) => p.portId === ports[1]);
+          assert.equal(p.serviceStatus, "AVAILABLE");
+          assert.equal(p.disconnected, true);
+          assert.equal(p.readyToStart, false);
+          assert.deepEqual(p.bookableIntervals, []);
+          await assert.rejects(
+            () => ops.createBooking(a, "offline-book", body(ports[1])),
+            { code: "PORT_OFFLINE" },
+          );
+          assert.deepEqual(await sideEffects(), empty);
+        }
+        await setSignal(sqlTime(clock - 120000));
+        const boundaryPort = (await detail()).ports.find(
+          (p) => p.portId === ports[1],
+        );
+        assert.equal(boundaryPort.disconnected, false);
+        assert.equal(boundaryPort.readyToStart, true);
+        assert.equal(boundaryPort.bookableIntervals.length, 1);
+        const booked = await ops.createBooking(
+          a,
+          "online-book",
+          body(ports[1]),
+        );
+        await setSignal(null);
+        assert.deepEqual(
+          await new Operations(pool, { now: () => clock }).createBooking(
+            a,
+            "online-book",
+            body(ports[1]),
+          ),
+          booked,
+        );
+        clock = start + 1000;
+        const quote = await ops.startQuote(a, booked.body.bookingId);
+        const startBody = { acceptedTariffVersion: quote.tariffVersion };
+        const beforeStart = await sideEffects();
+        for (const signal of [null, sqlTime(clock - 120001)]) {
+          await setSignal(signal);
+          await assert.rejects(
+            () =>
+              ops.start(a, booked.body.bookingId, "offline-start", startBody),
+            { code: "PORT_OFFLINE" },
+          );
+          assert.deepEqual(await sideEffects(), beforeStart);
+        }
+        await heartbeat(1);
+        const started = await ops.start(
+          a,
+          booked.body.bookingId,
+          "online-start",
+          startBody,
+        );
+        await setSignal(null);
+        assert.deepEqual(
+          await new Operations(pool, { now: () => clock }).start(
+            a,
+            booked.body.bookingId,
+            "online-start",
+            startBody,
+          ),
+          started,
+        );
+        await events.process(
+          "charger-b",
+          event(started.body.sessionId, {
+            portId: ports[1],
+            deviceId: `${prefix}-device-1`,
+            eventType: "START_RESULT",
+            commandId: started.body.commandId,
+            outcome: "FAILED",
+            didEnergize: false,
+            connectorOccupied: false,
+          }),
+        );
+        await ops.cancel(a, booked.body.bookingId, "cancel", {});
+        clock = start - 60000;
+      },
+    );
+    // Booking and START require current device connectivity, not only configuration.
+    await heartbeat(0);
+    await heartbeat(1);
 
     await t.test(
       "concurrent retries with the same key return one committed receipt",
@@ -503,6 +662,7 @@ test(
       "adjacent slots are valid; authorized manager scope is enforced",
       async () => {
         clock = start - 60000;
+        await heartbeat(0);
         const first = (
           await ops.createBooking(
             customer(7),
@@ -537,6 +697,7 @@ test(
       "failed START releases only on negative energy and occupancy proof, then allows a new quoted attempt",
       async () => {
         clock = start - 60000;
+        await heartbeat(0);
         const b = (await ops.createBooking(customer(8), "book", body())).body;
         clock = start + 1000;
         const quote = await ops.startQuote(customer(8), b.bookingId);
@@ -556,6 +717,23 @@ test(
         assert.equal(
           (await ops.sessionDetail(customer(8), first.sessionId)).status,
           "VERIFY_PENDING",
+        );
+        const unstarted = await ops.sessionDetail(customer(8), first.sessionId);
+        assert.equal(unstarted.canRequestStop, false);
+        assert.equal(unstarted.stopRequested, false);
+        await assert.rejects(
+          () => ops.stop(customer(8), first.sessionId, "unstarted-stop", {}),
+          { code: "START_PENDING" },
+        );
+        assert.equal(
+          (
+            await rows(
+              pool,
+              "SELECT command_id FROM device_command WHERE session_id=? AND kind='STOP'",
+              [first.sessionId],
+            )
+          ).length,
+          0,
         );
         assert.ok(
           await one(pool, "SELECT 1 FROM port_hold WHERE port_id=?", [
@@ -609,6 +787,7 @@ test(
       "uncertain START stays occupied after deadline and booking expiry",
       async () => {
         clock = start - 60000;
+        await heartbeat(0);
         const b = (await ops.createBooking(customer(9), "book", body())).body;
         clock = start + 1000;
         const quote = await ops.startQuote(customer(9), b.bookingId);
@@ -691,6 +870,7 @@ test(
       "handover before verified stop cannot release port; later valid handover can",
       async () => {
         clock = start - 60000;
+        await heartbeat(0);
         const b = (await ops.createBooking(customer(10), "book", body())).body;
         clock = start + 1000;
         const quote = await ops.startQuote(customer(10), b.bookingId);
@@ -768,6 +948,7 @@ test(
       "START waiting for tariff writer cannot accept a stale repeatable-read snapshot",
       async () => {
         clock = start - 60000;
+        await heartbeat(0);
         const b = (await ops.createBooking(customer(11), "book", body())).body;
         clock = start + 2000;
         const quote = await ops.startQuote(customer(11), b.bookingId);
@@ -817,6 +998,146 @@ test(
         const result = await outcome;
         assert.equal(result.error?.code, "PRICE_CHANGED");
         assert.equal(result.error?.details.priceVndPerKwh, "6000");
+      },
+    );
+    await t.test(
+      "contradictory meter evidence still permits one STOP, and stop proof prevents new commands",
+      async () => {
+        clock = start - 60000;
+        await heartbeat(1);
+        const a = customer(14);
+        const b = (await ops.createBooking(a, "book", body(ports[1]))).body;
+        clock = start + 1000;
+        const quote = await ops.startQuote(a, b.bookingId);
+        const accepted = (
+          await ops.start(a, b.bookingId, "start", {
+            acceptedTariffVersion: quote.tariffVersion,
+          })
+        ).body;
+        const pending = await ops.sessionDetail(a, accepted.sessionId);
+        assert.equal(pending.canRequestStop, false);
+        assert.equal(pending.stopRequested, false);
+        await assert.rejects(
+          () => ops.stop(a, accepted.sessionId, "too-early", {}),
+          { code: "START_PENDING" },
+        );
+        const send = (patch) =>
+          events.process(
+            "charger-b",
+            event(accepted.sessionId, {
+              portId: ports[1],
+              deviceId: `${prefix}-device-1`,
+              ...patch,
+            }),
+          );
+        await send({
+          eventType: "START_RESULT",
+          commandId: accepted.commandId,
+          outcome: "SUCCEEDED",
+          didEnergize: true,
+          connectorOccupied: true,
+          energyWh: "0",
+        });
+        clock += 1000;
+        await send({
+          eventType: "METER",
+          sequence: 1,
+          energyWh: "10",
+          powerW: "3600",
+        });
+        clock += 1000;
+        const contradiction = await send({
+          eventType: "METER",
+          sequence: 2,
+          energyWh: "5",
+          powerW: "3600",
+        });
+        assert.equal(contradiction.body.code, "METER_SEQUENCE_CONFLICT");
+        const uncertain = await ops.sessionDetail(a, accepted.sessionId);
+        assert.equal(uncertain.status, "VERIFY_PENDING");
+        assert.equal(uncertain.canRequestStop, true);
+        assert.equal(uncertain.stopRequested, false);
+        const stopped = await ops.stop(a, accepted.sessionId, "stop", {});
+        assert.equal(stopped.status, 202);
+        const requested = await ops.sessionDetail(a, accepted.sessionId);
+        assert.equal(requested.canRequestStop, false);
+        assert.equal(requested.stopRequested, true);
+        assert.deepEqual(
+          await ops.stop(a, accepted.sessionId, "stop", {}),
+          stopped,
+        );
+        assert.equal(
+          (await ops.stop(a, accepted.sessionId, "another-stop", {})).body
+            .commandId,
+          stopped.body.commandId,
+        );
+        const stopCount = async () =>
+          (
+            await rows(
+              pool,
+              "SELECT command_id FROM device_command WHERE session_id=? AND kind='STOP'",
+              [accepted.sessionId],
+            )
+          ).length;
+        assert.equal(await stopCount(), 1);
+        assert.equal(
+          (
+            await rows(
+              pool,
+              "SELECT outbox_id FROM outbox WHERE kind='COMMAND' AND aggregate_id=?",
+              [stopped.body.commandId],
+            )
+          ).length,
+          1,
+        );
+        clock += 1000;
+        await send({
+          eventType: "STOP_RESULT",
+          commandId: stopped.body.commandId,
+          outcome: "SUCCEEDED",
+        });
+        const verifiedStop = await ops.sessionDetail(a, accepted.sessionId);
+        assert.ok(verifiedStop.endedAt);
+        assert.equal(verifiedStop.canRequestStop, false);
+        assert.equal(verifiedStop.stopRequested, true);
+        assert.deepEqual(
+          await ops.stop(a, accepted.sessionId, "stop", {}),
+          stopped,
+        );
+        assert.equal(
+          (await ops.stop(a, accepted.sessionId, "after-proof", {})).body
+            .commandId,
+          stopped.body.commandId,
+        );
+        assert.equal(await stopCount(), 1);
+
+        // Defensive state: stop proof may exist even if its old command is absent.
+        await rows(
+          pool,
+          "DELETE FROM outbox WHERE kind='COMMAND' AND aggregate_id=?",
+          [stopped.body.commandId],
+        );
+        await rows(pool, "DELETE FROM device_command WHERE command_id=?", [
+          stopped.body.commandId,
+        ]);
+        const withoutCommand = await ops.sessionDetail(a, accepted.sessionId);
+        assert.equal(withoutCommand.canRequestStop, false);
+        assert.equal(withoutCommand.stopRequested, false);
+        assert.equal(
+          (await ops.stop(a, accepted.sessionId, "no-new-command", {})).status,
+          200,
+        );
+        assert.equal(await stopCount(), 0);
+        assert.equal(
+          (
+            await rows(
+              pool,
+              "SELECT o.outbox_id FROM outbox o JOIN device_command d ON d.command_id=o.aggregate_id WHERE d.session_id=? AND d.kind='STOP'",
+              [accepted.sessionId],
+            )
+          ).length,
+          0,
+        );
       },
     );
   },

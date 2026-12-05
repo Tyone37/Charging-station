@@ -56,9 +56,27 @@ test("ambiguous write retry survives a client reload and reuses the same intent 
   assert.equal(calls[0].headers["X-CSRF-Token"], "csrf");
 });
 test("double click invokes one write while its button is in flight and releases after error", async () => {
+  const icon = { textContent: "" };
+  const label = { textContent: "Thanh toán" };
+  const attributes = new Map();
   const button = {
     disabled: false,
-    textContent: "Thanh toán",
+    childNodes: [icon, label],
+    get textContent() {
+      return this.childNodes.map((node) => node.textContent).join("");
+    },
+    set textContent(value) {
+      this.childNodes = [{ textContent: value }];
+    },
+    replaceChildren(...nodes) {
+      this.childNodes = nodes;
+    },
+    setAttribute(name, value) {
+      attributes.set(name, value);
+    },
+    removeAttribute(name) {
+      attributes.delete(name);
+    },
     isConnected: true,
   };
   let release,
@@ -78,9 +96,14 @@ test("double click invokes one write while its button is in flight and releases 
   await withBusyButton(button, action, () => {});
   assert.equal(calls, 1);
   assert.equal(button.disabled, true);
+  assert.equal(button.textContent, "Đang xử lý…");
+  assert.equal(attributes.get("aria-busy"), "true");
   release();
   await first;
   assert.equal(button.disabled, false);
   assert.equal(button.textContent, "Thanh toán");
+  assert.equal(button.childNodes[0], icon);
+  assert.equal(button.childNodes[1], label);
+  assert.equal(attributes.has("aria-busy"), false);
   assert.equal(error.message, "timeout");
 });
