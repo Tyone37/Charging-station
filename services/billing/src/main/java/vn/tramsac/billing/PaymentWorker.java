@@ -20,6 +20,7 @@ class PaymentWorker {
   private final TransactionTemplate tx;
   private final BillingService service;
   private final SourceAuth source;
+  private final PaymentEvidenceService evidence;
   private final ObjectMapper json;
   private final HttpClient client =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
@@ -40,6 +41,7 @@ class PaymentWorker {
     this.tx = tx;
     this.service = service;
     this.source = source;
+    this.evidence = new PaymentEvidenceService(db, tx, service, source);
     this.json = json;
     this.url = url.replaceAll("/$", "");
     this.key = key;
@@ -69,10 +71,14 @@ class PaymentWorker {
           if (jobs.isEmpty()) return null;
           var job = jobs.getFirst();
           String id = value(job, "attempt_id");
+          String token = UUID.randomUUID().toString();
           db.update(
-              "UPDATE payment_outbox SET lease_until=? WHERE attempt_id=?",
+              "UPDATE payment_outbox SET lease_until=?,lease_token=? WHERE attempt_id=? AND"
+                  + " done=FALSE",
               now + Math.max(lease, 15000),
+              token,
               id);
+          job.put("lease_token", token);
           return job;
         });
   }
@@ -90,6 +96,14 @@ class PaymentWorker {
           db.queryForList(
               "SELECT invoice_id,status FROM payment_attempts WHERE attempt_id=?", attempt);
       if (rows.isEmpty()) return;
+      if (Set.of("SUCCEEDED", "FAILED").contains(value(rows.getFirst(), "status"))) {
+        db.update(
+            "UPDATE payment_outbox SET done=TRUE WHERE attempt_id=? AND lease_token=? AND"
+                + " done=FALSE",
+            attempt,
+            value(job, "lease_token"));
+        return;
+      }
       var a = rows.getFirst();
       var invoice = service.invoice(value(a, "invoice_id"));
       String path = "/internal/v1/simulated-charges/" + attempt,
@@ -117,6 +131,7 @@ class PaymentWorker {
       if (result.statusCode() == 404) {
         next = "SEND";
       } else if (result.statusCode() / 100 == 2) {
+        var proof = json.readValue(result.body(), new TypeReference<Map<String, Object>>() {});
         source.verify(
             result.headers().firstValue("X-Source-Id").orElse(null),
             result.headers().firstValue("X-Sent-At").orElse(null),
@@ -124,15 +139,25 @@ class PaymentWorker {
             method,
             path,
             result.body());
-        var proof = json.readValue(result.body(), new TypeReference<Map<String, Object>>() {});
         if (!attempt.equals(proof.get("attemptId"))
             || !invoice.get("invoiceId").equals(proof.get("invoiceId"))) {
-          service.rejectDelivery(attempt, proof);
+          service.rejectDelivery(attempt, proof, value(job, "lease_token"));
           return;
         }
-        var applied = service.applyProof(proof);
+        var applied =
+            evidence.apply(
+                result.headers().firstValue("X-Source-Id").orElse(null),
+                result.headers().firstValue("X-Sent-At").orElse(null),
+                result.headers().firstValue("X-Signature").orElse(null),
+                method,
+                path,
+                result.body());
         if (applied.status() == 409) {
-          db.update("UPDATE payment_outbox SET done=TRUE WHERE attempt_id=?", attempt);
+          db.update(
+              "UPDATE payment_outbox SET done=TRUE WHERE attempt_id=? AND lease_token=? AND"
+                  + " done=FALSE",
+              attempt,
+              value(job, "lease_token"));
         }
       }
     } catch (Exception e) {
@@ -141,16 +166,35 @@ class PaymentWorker {
     final String nextKind = next;
     tx.executeWithoutResult(
         t -> {
+          var current =
+              db.queryForList(
+                  "SELECT invoice_id FROM payment_attempts WHERE attempt_id=?", attempt);
+          if (current.isEmpty()) return;
+          db.queryForList(
+              "SELECT invoice_id FROM invoices WHERE invoice_id=? FOR UPDATE",
+              value(current.getFirst(), "invoice_id"));
+          db.queryForList(
+              "SELECT attempt_id FROM payment_attempts WHERE attempt_id=? FOR UPDATE", attempt);
+          int owned =
+              db.queryForObject(
+                  "SELECT COUNT(*) FROM payment_outbox WHERE attempt_id=? AND lease_token=? AND"
+                      + " done=FALSE",
+                  Integer.class,
+                  attempt,
+                  value(job, "lease_token"));
+          if (owned == 0) return;
           db.update(
-              "UPDATE payment_attempts SET status='VERIFY_PENDING' WHERE attempt_id=? AND"
-                  + " status='PENDING'",
+              "UPDATE payment_attempts SET status='VERIFY_PENDING',version=version+1 WHERE"
+                  + " attempt_id=? AND status='PENDING'",
               attempt);
           db.update(
-              "UPDATE payment_outbox SET kind=?,next_at=?,lease_until=0,failures=failures+1 WHERE"
-                  + " attempt_id=? AND done=FALSE",
+              "UPDATE payment_outbox SET"
+                  + " kind=?,next_at=?,lease_until=0,lease_token=NULL,failures=failures+1 WHERE"
+                  + " attempt_id=? AND lease_token=? AND done=FALSE",
               nextKind,
               System.currentTimeMillis() + retry,
-              attempt);
+              attempt,
+              value(job, "lease_token"));
         });
   }
 }
