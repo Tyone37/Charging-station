@@ -48,16 +48,23 @@ export function createApiClient({
       signal: AbortSignal.timeout(12000),
     };
     let storageKey;
+    let persistIntent = true;
     if (method !== "GET") {
       headers["Content-Type"] = "application/json";
       if (user?.csrfToken) headers["X-CSRF-Token"] = user.csrfToken;
       request.body = JSON.stringify(options.body || {});
       if (!path.startsWith("/auth/")) {
+        // Credential-bearing account creation must never put a password in
+        // sessionStorage keys. An ambiguous request can retry within this page;
+        // after reload UNIQUE identifier still prevents a second account.
+        persistIntent = options.body?.password === undefined;
         storageKey = `ev-action:${user?.accountId}:${method}:${path}:${request.body}`;
         headers["Idempotency-Key"] =
-          read(storageKey) || pending.get(storageKey) || randomUUID();
+          (persistIntent ? read(storageKey) : null) ||
+          pending.get(storageKey) ||
+          randomUUID();
         pending.set(storageKey, headers["Idempotency-Key"]);
-        write(storageKey, headers["Idempotency-Key"]);
+        if (persistIntent) write(storageKey, headers["Idempotency-Key"]);
       }
     }
     let response;
@@ -81,7 +88,7 @@ export function createApiClient({
       throw error;
     }
     if (storageKey && response.status < 500) {
-      write(storageKey, null);
+      if (persistIntent) write(storageKey, null);
       pending.delete(storageKey);
     }
     if (!response.ok) {

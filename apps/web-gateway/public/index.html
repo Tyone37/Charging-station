@@ -18,7 +18,7 @@
         <span>Trạm<span class="brand-light">Sạc</span></span>
       </a>
       <span class="demo-badge"
-        ><span aria-hidden="true"></span>Bản mô phỏng P1</span
+        ><span aria-hidden="true"></span>Mô phỏng dịch vụ sạc</span
       >
       <div id="account" class="account" hidden>
         <span class="account-avatar" aria-hidden="true"
@@ -94,6 +94,14 @@
             <button type="submit" class="button primary full">Đăng nhập</button>
             <p id="login-error" class="form-error" role="alert"></p>
           </form>
+          <button id="register-toggle" class="button ghost full" type="button">Chưa có tài khoản? Đăng ký</button>
+          <form id="register-form" class="p2-form register-form" hidden>
+            <h3>Đăng ký khách hàng</h3>
+            <label>Tài khoản<input name="identifier" required maxlength="120" autocomplete="username" /></label>
+            <label>Mật khẩu<input name="password" type="password" required maxlength="256" autocomplete="new-password" /></label>
+            <p id="register-error" class="form-error" role="alert"></p>
+            <button type="submit" class="button primary full">Tạo tài khoản khách hàng</button>
+          </form>
           <div class="sample-accounts">
             <span class="sample-label">Dùng thử với tài khoản mẫu</span>
             <div>
@@ -130,7 +138,7 @@
             <button data-tab="operator" type="button" hidden>
               <svg class="ui-icon" aria-hidden="true">
                 <use href="./assets/icons.svg#station"></use></svg
-              >Quản lý trạm
+              >Giá dịch vụ
             </button>
             <button data-tab="sales" type="button" hidden>
               <svg class="ui-icon" aria-hidden="true">

@@ -1,0 +1,201 @@
+import { ui, list, enc, openingFields, openingBody } from "./common.js";
+export function beginChange(context, target, done = async () => {}) {
+  const u = ui(context),
+    { h } = u;
+  const choices = [
+    ["MAINTENANCE", "Bảo trì ngay"],
+    ["DEACTIVATE", "Ngừng phục vụ"],
+  ];
+  if (target.type === "STATION")
+    choices.push(["OPENING_WINDOWS", "Đổi giờ mở cửa"]);
+  if (target.type === "PORT") choices.push(["PORT_SPEC", "Đổi thông số cổng"]);
+  const extra = h("div", { class: "form-grid p2-full" });
+  const choice = u.select("Thay đổi", "kind", choices, "MAINTENANCE");
+  choice.querySelector("select").addEventListener("change", (e) => {
+    extra.replaceChildren();
+    if (e.target.value === "OPENING_WINDOWS")
+      extra.append(...openingFields(u, target.openingWindows));
+    if (e.target.value === "PORT_SPEC")
+      extra.append(
+        u.select(
+          "Chuẩn đầu nối",
+          "connectorType",
+          [
+            ["Type2", "Type 2"],
+            ["CCS2", "CCS2"],
+          ],
+          target.connectorType,
+        ),
+        u.field("Công suất (W)", "ratedPowerW", target.ratedPowerW, {
+          type: "number",
+          min: 1,
+          step: 1,
+        }),
+        u.select(
+          "Nguồn mô phỏng",
+          "sourceId",
+          [
+            ["charger-a", "Nguồn A"],
+            ["charger-b", "Nguồn B"],
+          ],
+          target.sourceId,
+        ),
+        u.field("Mã thiết bị", "deviceId", target.deviceId),
+      );
+  });
+  u.dialog(
+    "Xem ảnh hưởng trước khi thay đổi",
+    u.note(
+      "Lịch đủ điều kiện sẽ được hủy có lý do. Phiên đang chạy hoặc chưa rõ kết quả được giữ để xử lý.",
+    ),
+    u.form([choice, extra, u.reason()], "Xem ảnh hưởng", async (f) => {
+      const kind = u.value(f, "kind"),
+        change = { kind };
+      if (kind === "OPENING_WINDOWS") change.openingWindows = openingBody(u, f);
+      if (kind === "PORT_SPEC")
+        for (const key of [
+          "connectorType",
+          "ratedPowerW",
+          "sourceId",
+          "deviceId",
+        ])
+          change[key] = u.value(f, key);
+      const reason = u.value(f, "reason");
+      const preview = await u.post("/operator/changes/preview", {
+        target: { type: target.type, id: target.id },
+        expectedVersion: target.version,
+        change,
+        reason,
+      });
+      const bookings = preview.bookings || [],
+        sessions = preview.sessions || [];
+      const content = h(
+        "div",
+        { class: "p2-list" },
+        bookings.map((b) =>
+          u.card(
+            `${u.time(b.startAt)} đến ${u.time(b.endAt)}`,
+            b.cancellable
+              ? "Sẽ hủy và lưu lý do cho khách"
+              : "Giữ lịch — đang có phiên hoặc lệnh cần xác minh",
+          ),
+        ),
+        sessions.map((s) =>
+          u.card(
+            "Phiên cần giữ để xử lý",
+            `Trạng thái ${s.status}; cổng vẫn được giữ cho tới khi có đủ chứng cứ.`,
+          ),
+        ),
+      );
+      if (!bookings.length && !sessions.length)
+        content.append(u.note("Không có lịch hoặc phiên bị ảnh hưởng."));
+      const confirmation = u.check(
+        "Tôi xác nhận toàn bộ lịch được đánh dấu hủy ở trên",
+        "confirmed",
+      );
+      confirmation.querySelector("input").required = true;
+      u.dialog(
+        "Xác nhận ảnh hưởng",
+        content,
+        preview.canCommit
+          ? u.form([confirmation], "Áp dụng thay đổi", async () => {
+              const result = await u.post("/operator/changes/commit", {
+                previewId: preview.previewId,
+                impactHash: preview.impactHash,
+                changeHash: preview.changeHash,
+                expectedVersion: target.version,
+                cancelBookingIds: bookings
+                  .filter((b) => b.cancellable)
+                  .map((b) => b.bookingId),
+                reason,
+              });
+              u.closeDialog();
+              u.notify(
+                result.maintenanceJob?.state === "DRAINING"
+                  ? "Đã chặn nhận mới. Các phiên hiện có đang chờ xử lý."
+                  : "Đã áp dụng thay đổi.",
+              );
+              await done();
+            })
+          : u.note(
+              "Chưa thể áp dụng. Xử lý các phiên đang giữ cổng rồi xem ảnh hưởng lại.",
+              true,
+            ),
+      );
+    }),
+  );
+}
+export async function maintenance(context) {
+  const u = ui(context),
+    { h, target } = u,
+    records = h("div", { class: "p2-list" });
+  const stationData = list(await u.api("/operator/stations"));
+  const filter = u.form(
+    [
+      u.select(
+        "Trạm",
+        "stationId",
+        [
+          ["", "Tất cả trạm được cấp"],
+          ...stationData.map((s) => [s.stationId, s.name]),
+        ],
+        "",
+      ),
+    ],
+    "Lọc bảo trì",
+    refresh,
+  );
+  target.replaceChildren(
+    u.note(
+      "Bắt đầu bảo trì từ mục Cấu hình trạm để chọn đúng trạm, trụ hoặc cổng.",
+    ),
+    filter,
+    records,
+  );
+  function draw(data) {
+    for (const job of list(data))
+      records.append(
+        u.card(
+          `Bảo trì ${stationData.find((s) => s.stationId === job.stationId)?.name || job.stationId}`,
+          `${{ DRAINING: "Đang chờ phiên/bàn giao", ACTIVE: "Đang bảo trì", OUT_OF_SERVICE: "Đã ngừng phục vụ", RESTORED: "Đã phục vụ lại" }[job.state] || job.state} — ${u.time(job.createdAt)}`,
+          h("p", {}, job.reason),
+          ["ACTIVE", "OUT_OF_SERVICE"].includes(job.state)
+            ? u.button("Xác nhận phục vụ lại", () =>
+                u.confirm(
+                  "Phục vụ lại",
+                  "Chỉ xác nhận khi đã kiểm tra thiết bị. Hệ thống vẫn yêu cầu tín hiệu mới và đủ chứng cứ bàn giao.",
+                  async (reason) => {
+                    await u.post(
+                      `/operator/maintenance/${enc(job.jobId)}/restore`,
+                      { expectedVersion: job.version, reason },
+                    );
+                    await refresh();
+                  },
+                ),
+              )
+            : null,
+        ),
+      );
+    u.more(
+      records,
+      data.nextCursor,
+      (cursor) =>
+        u.api(
+          `/operator/maintenance?${new URLSearchParams({ stationId: u.value(filter, "stationId"), cursor })}`,
+        ),
+      draw,
+    );
+    if (!records.childElementCount)
+      records.append(u.note("Chưa có hồ sơ bảo trì trong bộ lọc này."));
+  }
+  async function refresh() {
+    await u.load(records, async () => {
+      const data = await u.api(
+        `/operator/maintenance?${new URLSearchParams({ ...(u.value(filter, "stationId") ? { stationId: u.value(filter, "stationId") } : {}) })}`,
+      );
+      records.replaceChildren();
+      draw(data);
+    });
+  }
+  await refresh();
+}
