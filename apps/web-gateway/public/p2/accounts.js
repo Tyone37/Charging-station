@@ -12,6 +12,7 @@ export async function accounts(context) {
           `${a.role === "ADMIN" ? "Quản trị viên" : a.role === "MANAGER" ? "Quản lý" : "Khách hàng"} — ${a.active ? "Đang hoạt động" : "Đã khóa"}`,
           u.actions(
             u.button("Phân quyền", () => access(a)),
+            a.accountId === u.getUser().accountId ? null :
             u.button(a.active ? "Khóa tài khoản" : "Mở khóa", () =>
               u.confirm(
                 a.active ? "Khóa tài khoản" : "Mở khóa",

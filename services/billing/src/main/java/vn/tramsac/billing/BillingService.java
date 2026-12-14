@@ -44,7 +44,8 @@ public class BillingService {
 
   static String text(Map<String, Object> m, String k) {
     Object v = m.get(k);
-    if (!(v instanceof String s) || s.isBlank() || s.length() > 128) throw Api.invalid();
+    int limit = k.equals("stationLabel") || k.equals("portLabel") ? 200 : 128;
+    if (!(v instanceof String s) || s.isBlank() || s.length() > limit) throw Api.invalid();
     return s;
   }
 
