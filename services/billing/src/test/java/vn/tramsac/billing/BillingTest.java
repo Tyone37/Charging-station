@@ -55,6 +55,20 @@ class BillingTest {
   }
 
   @Test
+  void acceptsFullCatalogLabelsWithoutRelaxingIdentifiers() {
+    var data = snapshot("labels");
+    data.put("stationLabel", "Đ".repeat(200));
+    data.put("portLabel", "A".repeat(129));
+    assertEquals(201, service.finalizeSession("labels", data).status());
+    assertEquals(data.get("stationLabel"), service.bySession("labels").get("stationLabel"));
+    data.put("portLabel", "A".repeat(201));
+    assertThrows(Api.Error.class, () -> service.finalizeSession("labels", data));
+    data.put("portLabel", "A");
+    data.put("portId", "B".repeat(129));
+    assertThrows(Api.Error.class, () -> service.finalizeSession("labels", data));
+  }
+
+  @Test
   void roundsOnceAndRejectsConflictingSnapshotDurably() {
     String id = create("round");
     assertEquals("1502", service.invoice(id).get("totalVnd"));

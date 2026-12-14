@@ -188,6 +188,15 @@ export function administrativeStore(pool, env) {
       const b = request.body;
       fingerprint.hash(request.operation, b);
       return transact(async (c) => {
+        // Lock both rows in a stable order. A concurrent lock cannot remove
+        // the acting admin between the authority check and commit.
+        if (request.operation === "LOCK") {
+          const [admins] = await c.execute(
+            "SELECT account_id FROM accounts WHERE account_id IN (?,?) AND role='ADMIN' AND active=TRUE ORDER BY account_id FOR UPDATE",
+            [request.actorId, request.resourceId],
+          );
+          if (!admins.some((a) => a.account_id === request.actorId)) throw denied();
+        }
         const [[row]] = await c.execute(
           `SELECT ${accountColumns} FROM accounts WHERE account_id=? FOR UPDATE`,
           [request.resourceId],
@@ -223,6 +232,8 @@ export function administrativeStore(pool, env) {
             audit_read: b.flags.auditRead,
           });
         } else if (request.operation === "LOCK") {
+          if (row.account_id === request.actorId)
+            throw new ApiError(409, "SELF_LOCK", "Không thể tự khóa tài khoản đang sử dụng.");
           await c.execute(
             "UPDATE accounts SET active=FALSE,auth_version=auth_version+1,version=version+1,updated_at=UTC_TIMESTAMP(6) WHERE account_id=?",
             [row.account_id],

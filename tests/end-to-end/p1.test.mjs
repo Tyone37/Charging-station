@@ -207,6 +207,8 @@ test(
         (x) => x.body.invoice?.status === "PAID",
         "Payment not verified",
       );
+      const detail = await customer("/bookings/" + bookingId);
+      assert.equal(detail.body.invoiceState, "AVAILABLE");
       const replay = await customer(
         "/invoices/" + invoice.invoiceId + "/payment-attempts",
         { method: "POST", body: {}, key: paymentKey },

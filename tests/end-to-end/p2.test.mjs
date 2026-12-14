@@ -103,7 +103,7 @@ test(
 
     const stationRequest = {
       code: prefix,
-      name: `Trạm thử ${prefix}`,
+      name: `Trạm thử ${prefix}`.padEnd(200, "X"),
       address: "Khu kiểm thử sinh viên",
       latitude: 10.77,
       longitude: 106.7,
@@ -165,7 +165,7 @@ test(
           code: `${prefix}-port`,
           label: "Cổng mô phỏng mới",
           connectorType: "Type2",
-          ratedPowerW: "7200",
+          ratedPowerW: "1500",
           sourceId: "charger-a",
           deviceId: `${prefix}-device`,
           reason: "Kiểm thử binding động",
@@ -262,7 +262,7 @@ test(
     );
     assert.equal(incident.body.canResolveSession, true);
     assert.equal(incident.body.session.canRequestStop, true);
-    await pause(2200);
+    await pause(3200); // 1,500 W needs 2.4 seconds to deliver the first Wh.
     const stopped = await until(
       async () => {
         const current = await manager(
@@ -475,6 +475,13 @@ test(
       const booking = await buyer(`/bookings/${id}`);
       assert.equal(booking.body.status, "CANCELLED");
       assert.match(booking.body.cancellationReason, /Bảo trì toàn trạm/);
+      const repeated = await buyer(`/bookings/${id}/cancel`, {
+        method: "POST",
+        body: {},
+      });
+      assert.equal(repeated.status, 200);
+      assert.equal(repeated.body.cancellationReason, booking.body.cancellationReason);
+      assert.deepEqual((await buyer(`/bookings/${id}`)).body, booking.body);
     }
     console.info(
       "P2 all-future cancellation and customer-visible reasons passed",

@@ -11,6 +11,12 @@ import { energyWh as sourceA } from "../chargers/source-a.js";
 import { energyWh as sourceB } from "../chargers/source-b.js";
 import { paymentProof } from "../payment/provider.js";
 
+// The two existing profiles model a 3.6 kW vehicle. Older commands
+// and persisted sessions may predate the port rating snapshot.
+function powerW(session) {
+  return Math.min(3600, Number(session.ratedPowerW ?? 3600));
+}
+
 function same(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
@@ -63,9 +69,10 @@ export class Simulator {
       Math.min(this.now(), Date.parse(session.stopAt)) -
         Date.parse(session.startedAt),
     );
+    const speed = (this.speed * powerW(session)) / 3600;
     return this.source === "charger-a"
-      ? sourceA(elapsed, this.speed)
-      : sourceB(elapsed, this.speed);
+      ? sourceA(elapsed, speed)
+      : sourceB(elapsed, speed);
   }
 
   finish(session, commandId) {
@@ -124,6 +131,9 @@ export class Simulator {
     const receipt = { commandId: id, status: "ACCEPTED" };
     if (input.kind === "START") {
       if (
+        (input.ratedPowerW !== undefined &&
+          (!/^[1-9]\d{0,6}$/.test(input.ratedPowerW) ||
+            Number(input.ratedPowerW) > 1000000)) ||
         !Number.isFinite(Date.parse(input.stopAt)) ||
         !Number.isFinite(Date.parse(input.startBefore))
       ) {
@@ -151,7 +161,7 @@ export class Simulator {
         didEnergize: !late,
         connectorOccupied: !late,
         energyWh: "0",
-        powerW: late ? "0" : "3600",
+        powerW: late ? "0" : String(powerW(session)),
       });
       if (late) {
         session.stopped = true;
@@ -181,7 +191,7 @@ export class Simulator {
           session.energyWh = this.measure(session);
           this.event(session, "METER", {
             energyWh: session.energyWh,
-            powerW: "3600",
+            powerW: String(powerW(session)),
             final: false,
           });
         }

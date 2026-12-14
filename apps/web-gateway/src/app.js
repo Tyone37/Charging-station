@@ -19,7 +19,7 @@ function tokenFrom(req) {
 }
 const operationsRoutes = [
   ["GET", /^\/stations(?:\/[^/]+)?$/],
-  ["GET", /^\/bookings(?:\/[^/]+)?$/],
+  ["GET", /^\/bookings$/],
   ["POST", /^\/bookings$/],
   ["POST", /^\/bookings\/[^/]+\/(?:cancel|start)$/],
   ["GET", /^\/bookings\/[^/]+\/start-quote$/],
@@ -304,6 +304,18 @@ export function createApp({
         }
       : { invoiceState: "PENDING_CREATION" };
   }
+  app.get("/api/v1/bookings/:id", async (req, res) => {
+    const result = await upstream(
+      "operations",
+      `/api/v1/bookings/${encodeURIComponent(req.params.id)}`,
+      { headers: context(req, req.user) },
+    );
+    if (result.status !== 200) return reply(req, res, result);
+    const { sessionStatus, finalizedAt, ...booking } = result.body;
+    const view = await invoiceFor(req, { ...booking, status: sessionStatus, finalizedAt });
+    if (view.failure) return reply(req, res, view.failure);
+    res.json({ ...booking, invoiceState: view.invoiceState });
+  });
   app.get("/api/v1/sessions/:id/invoice", async (req, res) => {
     const result = await upstream(
       "operations",

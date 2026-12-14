@@ -554,6 +554,8 @@ export class Operations {
       ...this.bookingView(b),
       invoiceState: s?.finalized_at ? "PENDING_CREATION" : "NOT_ELIGIBLE",
       sessionId: s?.session_id ?? null,
+      sessionStatus: s?.status ?? null,
+      finalizedAt: iso(s?.finalized_at),
       pendingReason: s?.pending_reason ?? null,
     };
   }
@@ -569,10 +571,10 @@ export class Operations {
         key,
         body,
         async () => {
-          if (b.status !== "CONFIRMED" && b.status !== "CANCELLED")
-            fail(409, "BOOKING_NOT_CANCELLABLE");
+          if (b.status === "CANCELLED")
+            return { status: 200, body: this.bookingView(b) };
           if (
-            b.status === "CONFIRMED" &&
+            b.status !== "CONFIRMED" ||
             this.now() >= new Date(b.end_at).getTime()
           )
             fail(409, "BOOKING_NOT_CANCELLABLE");
@@ -603,6 +605,7 @@ export class Operations {
             body: {
               ...this.bookingView(b),
               status: "CANCELLED",
+              version: b.version + 1,
               cancellationReason: "CUSTOMER_REQUEST",
             },
           };
@@ -637,7 +640,11 @@ export class Operations {
       kind,
       acceptedAt: at,
       ...(kind === "START"
-        ? { startBefore: iso(s.end_at), stopAt: iso(s.end_at) }
+        ? {
+            startBefore: iso(s.end_at),
+            stopAt: iso(s.end_at),
+            ratedPowerW: String(s.rated_power_w_snapshot),
+          }
         : {}),
     };
     await rows(

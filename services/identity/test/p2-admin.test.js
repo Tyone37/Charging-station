@@ -150,6 +150,12 @@ test(
     });
     assert.equal(login.status, 200);
     adminId = login.body.accountId;
+    const selfLock = await request(`/api/v1/admin/accounts/${adminId}/lock`, {
+      expectedVersion: 1,
+      reason: "Self lock",
+    });
+    assert.equal(selfLock.status, 409);
+    assert.equal(selfLock.body.code, "SELF_LOCK");
     assert.equal(login.body.flags.auditRead, false);
     assert.equal(
       (
