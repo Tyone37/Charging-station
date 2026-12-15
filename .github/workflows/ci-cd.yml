@@ -74,14 +74,39 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - name: Cache Maven distributions and dependencies
+        if: hashFiles('**/pom.xml') != ''
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.m2/wrapper/dists
+            ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('**/maven-wrapper.properties') }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-${{ runner.arch }}-jdk21-${{ hashFiles('**/maven-wrapper.properties') }}-
+
       - name: Verify Maven projects
         if: hashFiles('**/pom.xml') != ''
+        env:
+          MVNW_VERBOSE: "true"
         run: |
           while IFS= read -r -d '' manifest; do
             project="$(dirname "$manifest")"
             echo "Verifying Maven project: $project"
             (
               cd "$project"
+              # Retry wrapper startup only. A failed build or test must fail CI.
+              for attempt in 1 2 3; do
+                if bash ./mvnw --version; then
+                  break
+                fi
+                if (( attempt == 3 )); then
+                  echo "::error::Maven Wrapper failed to start in $project after 3 attempts"
+                  exit 1
+                fi
+                echo "::warning::Maven Wrapper startup failed in $project (attempt $attempt/3)"
+                sleep $((attempt * 5))
+              done
               bash ./mvnw --batch-mode verify
             )
           done < <(git ls-files -z -- ':(glob)**/pom.xml')
