@@ -1605,56 +1605,571 @@ async function showTariffHistory(station) {
     showError(error, box);
   }
 }
+function formatVndInput(raw) {
+  const digits = String(raw || "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  return digits ? digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".") : "";
+}
+function parseVndInput(raw) {
+  return String(raw || "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+}
+function vnDateTimeLocal(date = new Date()) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Ho_Chi_Minh",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+      .formatToParts(date)
+      .map((p) => [p.type, p.value]),
+  );
+  const hour = parts.hour === "24" ? "00" : parts.hour;
+  return `${parts.year}-${parts.month}-${parts.day}T${hour}:${parts.minute}`;
+}
+function createVnDateTimePicker(onChange = () => {}) {
+  let selected = null; // { y, m (0-11), d, hh, mm }
+  const nowParts = vnDateTimeLocal(new Date());
+  let viewYear = Number(nowParts.slice(0, 4));
+  let viewMonth = Number(nowParts.slice(5, 7)) - 1;
+  let open = false;
+
+  const pad = (n) => String(n).padStart(2, "0");
+  const getValue = () =>
+    selected
+      ? `${selected.y}-${pad(selected.m + 1)}-${pad(selected.d)}T${pad(selected.hh)}:${pad(selected.mm)}`
+      : "";
+  const formatDisplay = () =>
+    selected
+      ? `${pad(selected.d)}/${pad(selected.m + 1)}/${selected.y} · ${pad(selected.hh)}:${pad(selected.mm)} (giờ VN)`
+      : "Áp dụng ngay (bấm để chọn ngày giờ)";
+
+  const triggerText = h("span", { class: "p2-dt-label" }, formatDisplay());
+  const clearBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "p2-dt-clear",
+      title: "Xóa thời điểm hiệu lực",
+      onclick: (e) => {
+        e.stopPropagation();
+        selected = null;
+        sync();
+      },
+    },
+    "×",
+  );
+  const trigger = h(
+    "button",
+    {
+      type: "button",
+      class: "p2-dt-trigger",
+      onclick: () => {
+        open = !open;
+        popover.hidden = !open;
+        if (open) renderCalendar();
+      },
+    },
+    icon("calendar"),
+    triggerText,
+    clearBtn,
+  );
+
+  const popover = h("div", { class: "p2-dt-popover", hidden: "" });
+  const monthLabel = h("strong", { class: "p2-dt-month" });
+  const grid = h("div", { class: "p2-dt-grid" });
+
+  function makeStepper(max, unit, getNum, setNum) {
+    const input = h("input", {
+      type: "text",
+      inputmode: "numeric",
+      class: "p2-dt-num",
+      maxlength: "2",
+      value: pad(getNum()),
+    });
+    const commit = (val) => {
+      ensureSelected();
+      const n = ((Number(val) % (max + 1)) + (max + 1)) % (max + 1);
+      setNum(Number.isFinite(n) ? n : 0);
+      input.value = pad(getNum());
+      sync();
+    };
+    input.addEventListener("change", () =>
+      commit(input.value.replace(/\D/g, "") || 0),
+    );
+    const wrap = h(
+      "div",
+      { class: "p2-dt-stepper" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "p2-dt-step",
+          onclick: () => commit(getNum() - 1),
+        },
+        "−",
+      ),
+      input,
+      h("span", { class: "p2-dt-unit" }, unit),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "p2-dt-step",
+          onclick: () => commit(getNum() + 1),
+        },
+        "+",
+      ),
+    );
+    return {
+      wrap,
+      refresh: () => {
+        input.value = pad(getNum());
+      },
+    };
+  }
+
+  const getFallbackTime = () => {
+    const cur = vnDateTimeLocal(new Date());
+    return { hh: Number(cur.slice(11, 13)), mm: Number(cur.slice(14, 16)) };
+  };
+  const hourStepper = makeStepper(
+    23,
+    "giờ",
+    () => (selected ? selected.hh : getFallbackTime().hh),
+    (v) => {
+      selected.hh = v;
+    },
+  );
+  const minStepper = makeStepper(
+    59,
+    "phút",
+    () => (selected ? selected.mm : getFallbackTime().mm),
+    (v) => {
+      selected.mm = v;
+    },
+  );
+
+  function ensureSelected() {
+    if (!selected) {
+      const cur = vnDateTimeLocal(new Date());
+      selected = {
+        y: Number(cur.slice(0, 4)),
+        m: Number(cur.slice(5, 7)) - 1,
+        d: Number(cur.slice(8, 10)),
+        hh: Number(cur.slice(11, 13)),
+        mm: Number(cur.slice(14, 16)),
+      };
+    }
+  }
+
+  function renderCalendar() {
+    monthLabel.textContent = `Tháng ${viewMonth + 1}, ${viewYear}`;
+    grid.replaceChildren();
+    for (const wd of ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]) {
+      grid.append(h("span", { class: "p2-dt-wd" }, wd));
+    }
+    const first = new Date(viewYear, viewMonth, 1);
+    const startOffset = (first.getDay() + 6) % 7;
+    const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+    const todayStr = vnDateTimeLocal(new Date()).slice(0, 10);
+
+    for (let i = 0; i < startOffset; i++) grid.append(h("span", {}));
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dayStr = `${viewYear}-${pad(viewMonth + 1)}-${pad(day)}`;
+      const isPast = dayStr < todayStr;
+      const isSelected =
+        selected &&
+        selected.y === viewYear &&
+        selected.m === viewMonth &&
+        selected.d === day;
+      const isToday = dayStr === todayStr;
+      grid.append(
+        h(
+          "button",
+          {
+            type: "button",
+            class: `p2-dt-day${isSelected ? " is-selected" : ""}${isToday ? " is-today" : ""}`,
+            disabled: isPast,
+            onclick: () => {
+              ensureSelected();
+              selected.y = viewYear;
+              selected.m = viewMonth;
+              selected.d = day;
+              sync();
+              renderCalendar();
+            },
+          },
+          String(day),
+        ),
+      );
+    }
+    hourStepper.refresh();
+    minStepper.refresh();
+  }
+
+  function sync() {
+    triggerText.textContent = formatDisplay();
+    trigger.classList.toggle("has-value", Boolean(selected));
+    clearBtn.hidden = !selected;
+    onChange(getValue());
+  }
+
+  function setIsoLocal(val) {
+    if (!val) {
+      selected = null;
+    } else {
+      selected = {
+        y: Number(val.slice(0, 4)),
+        m: Number(val.slice(5, 7)) - 1,
+        d: Number(val.slice(8, 10)),
+        hh: Number(val.slice(11, 13)),
+        mm: Number(val.slice(14, 16)),
+      };
+      viewYear = selected.y;
+      viewMonth = selected.m;
+    }
+    sync();
+    if (open) renderCalendar();
+  }
+
+  popover.append(
+    h(
+      "div",
+      { class: "p2-dt-head" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: "p2-dt-nav",
+          onclick: () => {
+            viewMonth--;
+            if (viewMonth < 0) {
+              viewMonth = 11;
+              viewYear--;
+            }
+            renderCalendar();
+          },
+        },
+        "‹",
+      ),
+      monthLabel,
+      h(
+        "button",
+        {
+          type: "button",
+          class: "p2-dt-nav",
+          onclick: () => {
+            viewMonth++;
+            if (viewMonth > 11) {
+              viewMonth = 0;
+              viewYear++;
+            }
+            renderCalendar();
+          },
+        },
+        "›",
+      ),
+    ),
+    grid,
+    h(
+      "div",
+      { class: "p2-dt-time" },
+      h("span", { class: "p2-dt-time-label" }, "Giờ áp dụng:"),
+      hourStepper.wrap,
+      minStepper.wrap,
+      h(
+        "button",
+        {
+          type: "button",
+          class: "button primary small",
+          onclick: () => {
+            ensureSelected();
+            sync();
+            open = false;
+            popover.hidden = true;
+          },
+        },
+        "Xong",
+      ),
+    ),
+  );
+
+  sync();
+  const root = h("div", { class: "p2-dt-wrap" }, trigger, popover);
+  return { root, getValue, setIsoLocal };
+}
 function editTariff(station) {
   openDialog("Cập nhật đơn giá");
-  const form = h("form", { class: "tariff-form" });
+  const form = h("form", { class: "tariff-form p2-tariff-editor" });
   const errorBox = h("div");
+  const currentNum = Number(parseVndInput(station.priceVndPerKwh)) || 0;
+
+  const deltaBadge = h("span", { class: "p2-status-pill is-muted" }, "Không đổi");
+  const summaryCard = h(
+    "div",
+    { class: "p2-tariff-summary" },
+    h(
+      "div",
+      {},
+      h("span", { class: "p2-kind-tag" }, "Trạm quản lý"),
+      h("h3", { style: "margin:2px 0 4px" }, station.name),
+      h(
+        "p",
+        { class: "muted", style: "margin:0;font-size:.84rem" },
+        `Giá hiện hành: ${money(station.priceVndPerKwh)} / kWh`,
+      ),
+    ),
+    deltaBadge,
+  );
+
   const price = h("input", {
     name: "price",
     type: "text",
     inputmode: "numeric",
-    pattern: "(0|[1-9][0-9]*)",
     required: "",
-    value: station.priceVndPerKwh,
-    maxlength: "13",
+    class: "p2-price-input",
+    value: formatVndInput(station.priceVndPerKwh),
+    maxlength: "17",
+    placeholder: "VD: 3.500",
   });
-  const effective = h("input", { name: "effective", type: "datetime-local" });
-  form.append(
-    h("h3", {}, station.name),
-    h(
-      "p",
-      { class: "detail-intro" },
-      `Giá hiện hành: ${money(station.priceVndPerKwh)} / kWh`,
+
+  const previewBanner = h("div", { class: "p2-tariff-preview is-now" });
+
+  function updateDelta() {
+    const nextNum = Number(parseVndInput(price.value)) || 0;
+    if (!nextNum) {
+      deltaBadge.className = "p2-status-pill is-off";
+      deltaBadge.textContent = "Chưa nhập giá";
+      return;
+    }
+    const diff = nextNum - currentNum;
+    if (diff === 0) {
+      deltaBadge.className = "p2-status-pill is-muted";
+      deltaBadge.textContent = "Giữ nguyên giá";
+    } else if (diff > 0) {
+      const pct = currentNum ? ` (+${((diff / currentNum) * 100).toFixed(1).replace(/\.0$/, "")}%)` : "";
+      deltaBadge.className = "p2-status-pill is-warn";
+      deltaBadge.textContent = `+${formatVndInput(diff)} ₫${pct}`;
+    } else {
+      const pct = currentNum ? ` (${((diff / currentNum) * 100).toFixed(1).replace(/\.0$/, "")}%)` : "";
+      deltaBadge.className = "p2-status-pill is-ok";
+      deltaBadge.textContent = `−${formatVndInput(Math.abs(diff))} ₫${pct}`;
+    }
+  }
+
+  function setPriceNum(val) {
+    const clamped = Math.max(100, Math.round(val));
+    price.value = formatVndInput(clamped);
+    updateDelta();
+  }
+
+  price.addEventListener("input", () => {
+    price.value = formatVndInput(price.value);
+    updateDelta();
+  });
+
+  const priceAdjustRow = h(
+    "div",
+    { class: "p2-quick-times" },
+    ...[
+      ["−500 ₫", -500],
+      ["+500 ₫", 500],
+      ["+1.000 ₫", 1000],
+    ].map(([lbl, step]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "p2-time-chip",
+          onclick: () =>
+            setPriceNum((Number(parseVndInput(price.value)) || currentNum) + step),
+        },
+        lbl,
+      ),
     ),
-    h("label", {}, "Đơn giá mới (VND/kWh)", price),
-    h(
-      "label",
-      {},
-      "Thời điểm hiệu lực (không bắt buộc, giờ Việt Nam)",
-      effective,
-    ),
-    h(
-      "p",
-      { class: "hint" },
-      "Để trống để áp dụng ngay. Giá mới chỉ áp dụng khi tiếp nhận bắt đầu phiên; các phiên đã bắt đầu giữ nguyên giá.",
-    ),
-    errorBox,
-    h("button", { type: "submit", class: "button primary" }, "Lưu đơn giá"),
   );
+
+  let activeQuickKey = "now";
+  const quickButtons = new Map();
+
+  function refreshQuickState() {
+    for (const [k, btn] of quickButtons.entries()) {
+      btn.classList.toggle("is-active", k === activeQuickKey);
+    }
+  }
+
+  function updateSchedulePreview(val) {
+    errorBox.replaceChildren();
+    if (!val) {
+      previewBanner.className = "p2-tariff-preview is-now";
+      previewBanner.replaceChildren(
+        icon("bolt"),
+        h(
+          "span",
+          {},
+          "Áp dụng ngay sau khi lưu cho các lượt bắt đầu phiên mới. Các phiên đang sạc vẫn giữ nguyên đơn giá cũ.",
+        ),
+      );
+      return;
+    }
+    const targetMs = Date.parse(`${val}+07:00`);
+    const diffMin = Math.round((targetMs - Date.now()) / 60000);
+    if (diffMin < 0) {
+      previewBanner.className = "p2-tariff-preview is-error";
+      previewBanner.replaceChildren(
+        icon("warning"),
+        h(
+          "span",
+          {},
+          "Thời điểm đã chọn nằm trong quá khứ. Vui lòng chọn giờ từ hiện tại trở đi hoặc chọn Áp dụng ngay.",
+        ),
+      );
+      return;
+    }
+    const d = val.slice(8, 10),
+      mo = val.slice(5, 7),
+      y = val.slice(0, 4),
+      hm = val.slice(11, 16);
+    const countdown =
+      diffMin < 1
+        ? "ngay bây giờ"
+        : diffMin < 60
+          ? `sau ${diffMin} phút`
+          : `sau ${Math.floor(diffMin / 60)} giờ ${diffMin % 60 ? `${diffMin % 60} phút` : ""}`.trim();
+    previewBanner.className = "p2-tariff-preview is-scheduled";
+    previewBanner.replaceChildren(
+      icon("clock"),
+      h(
+        "span",
+        {},
+        `Lên lịch áp dụng từ ${hm} ngày ${d}/${mo}/${y} (${countdown}). Giá hiện hành vẫn giữ nguyên cho đến đúng giờ này.`,
+      ),
+    );
+  }
+
+  const picker = createVnDateTimePicker((val) => {
+    if (!val) activeQuickKey = "now";
+    else if (activeQuickKey === "now") activeQuickKey = "custom";
+    refreshQuickState();
+    updateSchedulePreview(val);
+  });
+
+  const quickPick = (key, labelText, compute) => {
+    const btn = h(
+      "button",
+      {
+        type: "button",
+        class: "p2-time-chip",
+        onclick: () => {
+          activeQuickKey = key;
+          picker.setIsoLocal(compute());
+          refreshQuickState();
+        },
+      },
+      labelText,
+    );
+    quickButtons.set(key, btn);
+    return btn;
+  };
+
+  const quickRow = h(
+    "div",
+    { class: "p2-quick-times" },
+    quickPick("now", "Áp dụng ngay", () => ""),
+    quickPick("15m", "+15 phút", () =>
+      vnDateTimeLocal(new Date(Date.now() + 15 * 60000)),
+    ),
+    quickPick("1h", "+1 giờ", () =>
+      vnDateTimeLocal(new Date(Date.now() + 60 * 60000)),
+    ),
+    quickPick("tomorrow", "00:00 ngày mai", () => {
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60000);
+      return `${vnDateTimeLocal(tomorrow).slice(0, 10)}T00:00`;
+    }),
+  );
+
+  const submitBtn = h(
+    "button",
+    { type: "submit", class: "button primary" },
+    icon("check"),
+    "Lưu đơn giá",
+  );
+  const footerActions = h(
+    "div",
+    { class: "p2-tariff-footer" },
+    button(
+      [icon("clock"), "Xem lịch sử giá"],
+      () => showTariffHistory(station),
+      "secondary",
+    ),
+    submitBtn,
+  );
+
+  form.append(
+    summaryCard,
+    h(
+      "div",
+      { class: "p2-dt-field" },
+      h("span", { class: "p2-dt-field-label" }, "Đơn giá mới"),
+      h(
+        "div",
+        { class: "p2-price-input-wrap" },
+        price,
+        h("span", { class: "p2-price-unit" }, "₫ / kWh"),
+      ),
+      priceAdjustRow,
+    ),
+    h(
+      "div",
+      { class: "p2-dt-field" },
+      h(
+        "span",
+        { class: "p2-dt-field-label" },
+        "Thời điểm hiệu lực (giờ Việt Nam)",
+      ),
+      quickRow,
+      picker.root,
+    ),
+    previewBanner,
+    errorBox,
+    footerActions,
+  );
+
+  updateDelta();
+  refreshQuickState();
+  updateSchedulePreview("");
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    await runButton(form.querySelector("button"), async () => {
+    errorBox.replaceChildren();
+    const numericPrice = parseVndInput(price.value);
+    if (!numericPrice || Number(numericPrice) < 1) {
+      showError(new Error("Đơn giá phải lớn hơn 0 ₫/kWh."), errorBox);
+      return;
+    }
+    const effectiveVal = picker.getValue();
+    if (effectiveVal && Date.parse(`${effectiveVal}+07:00`) < Date.now() - 30000) {
+      showError(
+        new Error(
+          "Thời điểm hiệu lực phải từ hiện tại trở đi. Hãy chọn lại giờ hoặc chọn Áp dụng ngay.",
+        ),
+        errorBox,
+      );
+      return;
+    }
+    await runButton(submitBtn, async () => {
       try {
         await api(
           `/operator/stations/${encodeURIComponent(station.stationId)}/tariffs`,
           {
             method: "POST",
             body: {
-              priceVndPerKwh: price.value,
+              priceVndPerKwh: numericPrice,
               expectedRevision: station.tariffRevision,
-              ...(effective.value
-                ? { effectiveAt: toIso(effective.value) }
-                : {}),
+              ...(effectiveVal ? { effectiveAt: toIso(effectiveVal) } : {}),
             },
           },
         );
