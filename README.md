@@ -82,4 +82,4 @@ Bộ E2E dùng các tài khoản mẫu và tạo dữ liệu thử. Nó chỉnh 
 
 Đọc [phân công đợt 1](docs/dot-1.md) và [quy ước đóng góp](CONTRIBUTING.md). Mỗi nhánh chức năng xuất phát từ bản P1 chung đã tích hợp, để thành viên tiếp tục phát triển đúng phần được giao.
 
-GitHub Actions chạy **Verify** trên mọi PR, kể cả PR phụ thuộc nhánh P1, và push vào `develop`, `main`. Pipeline dùng MySQL 8.4 cho kiểm thử giao dịch và nâng cấp dữ liệu, chạy Node/Maven, build Compose rồi chạy E2E P1 và P2 tuần tự. Khi push vào `main` vượt qua Verify, **Package source** đóng gói đúng commit thành `.tar.gz` kèm checksum SHA-256. Tải trong **Actions → CI and delivery → Artifacts**, lưu 30 ngày.
+GitHub Actions chạy **Verify** trên mọi PR, kể cả PR phụ thuộc nhánh P1, và push vào `develop`, `main`. Pipeline dùng MySQL 8.4 cho kiểm thử giao dịch và nâng cấp dữ liệu, chạy kiểm thử Node và Maven. Nhóm có thể chạy E2E P1 và P2 thủ công theo hướng dẫn ở trên. Khi push vào `main` vượt qua Verify, **Package source** đóng gói đúng commit thành `.tar.gz` kèm checksum SHA-256. Tải trong **Actions → CI and delivery → Artifacts**, lưu 30 ngày.
