@@ -1,5 +1,5 @@
 import { ui, list, enc, openingFields, openingBody } from "./common.js";
-export function beginChange(context, target, done = async () => {}) {
+export function beginChange(context, target, done = async () => {}, back = null) {
   const u = ui(context),
     { h } = u;
   const choices = [
@@ -45,6 +45,7 @@ export function beginChange(context, target, done = async () => {}) {
   });
   u.dialog(
     "Xem ảnh hưởng trước khi thay đổi",
+    back ? u.actions(u.button("← Quay lại", back, "secondary small")) : null,
     u.note(
       "Lịch đủ điều kiện sẽ được hủy có lý do. Phiên đang chạy hoặc chưa rõ kết quả được giữ để xử lý.",
     ),
@@ -96,6 +97,13 @@ export function beginChange(context, target, done = async () => {}) {
       confirmation.querySelector("input").required = true;
       u.dialog(
         "Xác nhận ảnh hưởng",
+        u.actions(
+          u.button(
+            "← Quay lại",
+            () => beginChange(context, target, done, back),
+            "secondary small",
+          ),
+        ),
         content,
         preview.canCommit
           ? u.form([confirmation], "Áp dụng thay đổi", async () => {
