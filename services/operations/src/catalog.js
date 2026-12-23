@@ -295,16 +295,20 @@ export const CatalogMethods = {
     const ports = await this.ports(c, t);
     if (!ports.length) fail(409, "CONFIG_NOT_READY");
     let usable = 0;
+    let deferredByChildJob = 0;
     for (const p of ports) {
       const otherJobs = await this.jobsForPort(c, p, excludeJob);
-      const ancestorJob = otherJobs.some(
-        (j) =>
+      const ancestorJob = otherJobs.some((j) => {
+        if (excludeJob && j.target_type === t.type && j.target_id === t.id)
+          return false;
+        return (
           t.type === "PORT" ||
           j.target_type === "STATION" ||
           (t.type === "PILLAR" &&
             j.target_type === "PILLAR" &&
-            j.target_id === t.id),
-      );
+            j.target_id === t.id)
+        );
+      });
       if (ancestorJob) fail(409, "MAINTENANCE_ACTIVE");
       const hold = await one(c, "SELECT 1 FROM port_hold WHERE port_id=?", [
         p.port_id,
@@ -332,14 +336,17 @@ export const CatalogMethods = {
         t.type === "PORT" ||
         (p.service_status === "AVAILABLE" &&
           (t.type !== "STATION" || pillar?.service_status === "AVAILABLE"));
-      if (!willServe || otherJobs.length) continue;
+      if (!willServe || otherJobs.length) {
+        if (excludeJob && otherJobs.length) deferredByChildJob++;
+        continue;
+      }
       if (signalDisconnected(p.last_signal_at, this.ops.now())) {
         if (t.type === "PORT" || excludeJob) fail(409, "PORT_OFFLINE");
         continue;
       }
       usable++;
     }
-    if (!usable) fail(409, "PORT_OFFLINE");
+    if (!usable && !deferredByChildJob) fail(409, "PORT_OFFLINE");
     if (t.type === "PORT") {
       const parent = await one(
         c,

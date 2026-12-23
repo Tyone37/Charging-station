@@ -1451,8 +1451,58 @@ dialog[open] {
 .p2-record .p2-record::before { display: none }
 .p2-record .p2-record:hover { transform: none }
 .p2-record-heading {
+  display: flex; align-items: flex-start; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
   padding-bottom: 14px; margin-bottom: 16px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+}
+.p2-status-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 12px; border-radius: 999px;
+  font-size: .78rem; font-weight: 700; line-height: 1.2;
+  white-space: nowrap; flex-shrink: 0;
+}
+.p2-status-pill.is-ok {
+  background: #e6f7f2; color: #0f766e; border: 1px solid #99e2d2;
+}
+.p2-status-pill.is-warn {
+  background: #fef3c7; color: #92400e; border: 1px solid #fcd34d;
+}
+.p2-status-pill.is-off {
+  background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;
+}
+.p2-status-pill.is-muted {
+  background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;
+}
+.p2-sync-bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 12px; flex-wrap: wrap;
+  padding: 12px 16px; border-radius: 16px;
+  background: color-mix(in srgb, var(--leaf) 45%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--forest) 18%, var(--line));
+}
+.p2-sync-meta {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+}
+.p2-sync-summary {
+  font-size: .84rem; font-weight: 600;
+  color: color-mix(in srgb, var(--ink) 75%, var(--muted));
+  font-variant-numeric: tabular-nums;
+}
+.p2-signal-row {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin-bottom: 12px;
+  font-size: .83rem; font-weight: 600;
+  color: color-mix(in srgb, var(--ink) 78%, var(--muted));
+}
+.p2-signal-dot {
+  width: 9px; height: 9px; border-radius: 999px; flex-shrink: 0;
+}
+.p2-signal-dot.is-ok {
+  background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, .22);
+}
+.p2-signal-dot.is-off {
+  background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .22);
 }
 .p2-record-heading h3 {
   font-size: 1.12rem!important; font-weight: 800; color: var(--ink);

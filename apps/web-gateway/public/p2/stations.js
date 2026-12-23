@@ -1,5 +1,6 @@
 import { ui, list, enc, openingFields, openingBody } from "./common.js";
 import { beginChange } from "./maintenance.js";
+
 const service = (value) =>
   ({
     AVAILABLE: "Đang phục vụ",
@@ -7,10 +8,50 @@ const service = (value) =>
     MAINTENANCE: "Đang bảo trì",
     DRAINING: "Đang xử lý phiên hiện có",
   })[value] || value;
+
+const statusTone = (value) =>
+  ({
+    AVAILABLE: "is-ok",
+    MAINTENANCE: "is-warn",
+    DRAINING: "is-warn",
+    OUT_OF_SERVICE: "is-off",
+  })[value] || "is-muted";
+
+function relativeAgo(isoTime, nowMs) {
+  if (!isoTime) return "";
+  const diffSec = Math.max(0, Math.round((nowMs - Date.parse(isoTime)) / 1000));
+  if (diffSec < 5) return "vừa xong";
+  if (diffSec < 60) return `${diffSec} giây trước`;
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min} phút trước`;
+  return `${Math.floor(min / 60)} giờ trước`;
+}
+
+function clockTime(isoTime) {
+  const date = isoTime ? new Date(isoTime) : new Date();
+  return date.toLocaleTimeString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 export async function stations(context) {
   const u = ui(context),
     { h, target } = u;
   const records = h("div", { class: "p2-list" });
+  let pollTimer = null;
+
+  function stopPoll() {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  }
+
+  const pill = (text, tone = "is-muted") =>
+    h("span", { class: `p2-status-pill ${tone}` }, text);
+
   target.replaceChildren(
     u.actions(
       u.getUser().flags?.stationCreate
@@ -20,18 +61,28 @@ export async function stations(context) {
     ),
     records,
   );
+
   async function refresh() {
     await u.load(records, async () => {
       const data = await u.api("/operator/stations");
       records.replaceChildren();
-      for (const station of list(data))
-        records.append(
-          u.card(
-            station.name,
-            station.address || "Trạm được phân công",
-            u.button("Cấu hình trạm", () => detail(station.stationId)),
-          ),
+      for (const station of list(data)) {
+        const card = u.card(
+          station.name,
+          station.address || "Trạm được phân công",
+          u.button("Cấu hình trạm", () => detail(station.stationId)),
         );
+        const heading = card.querySelector(".p2-record-heading");
+        if (heading && station.serviceStatus) {
+          heading.append(
+            pill(
+              service(station.serviceStatus),
+              statusTone(station.serviceStatus),
+            ),
+          );
+        }
+        records.append(card);
+      }
       if (!records.childElementCount)
         records.append(
           u.note(
@@ -40,6 +91,7 @@ export async function stations(context) {
         );
     });
   }
+
   function metadataFields(station) {
     return [
       u.field("Tên trạm", "name", station?.name || "", { maxlength: 200 }),
@@ -58,13 +110,16 @@ export async function stations(context) {
       }),
     ];
   }
+
   const metadata = (f) => ({
     name: u.value(f, "name"),
     address: u.value(f, "address"),
     latitude: Number(u.value(f, "latitude")),
     longitude: Number(u.value(f, "longitude")),
   });
+
   function create() {
+    stopPoll();
     u.dialog(
       "Thêm trạm sạc",
       u.note(
@@ -97,16 +152,84 @@ export async function stations(context) {
       ),
     );
   }
+
+  function restoreJob(job, stationId) {
+    stopPoll();
+    u.confirm(
+      "Phục vụ lại",
+      "Chỉ xác nhận khi đã kiểm tra thiết bị. Hệ thống vẫn yêu cầu tín hiệu mới và đủ chứng cứ bàn giao.",
+      async (reason) => {
+        await u.post(`/operator/maintenance/${enc(job.jobId)}/restore`, {
+          expectedVersion: job.version,
+          reason,
+        });
+        await refresh();
+        await detail(stationId);
+      },
+    );
+  }
+
   async function detail(id) {
-    const station = await u.api(`/operator/stations/${enc(id)}/config`);
-    const content = h("div", { class: "p2-list" });
-    u.dialog(
-      station.name,
-      u.note(
-        `${service(station.serviceStatus)}. Chỉ bật phục vụ khi đã có tín hiệu thiết bị hợp lệ.`,
-      ),
-      u.actions(
-        u.button("Sửa thông tin", () =>
+    stopPoll();
+    const root = h("div", { class: "p2-list" });
+
+    function renderDetail(station) {
+      const nowMs = station.serverTime
+        ? Date.parse(station.serverTime)
+        : Date.now();
+      const activeJobs = station.activeJobs || [];
+      const jobFor = (type, targetId) =>
+        activeJobs.find(
+          (j) => j.targetType === type && j.targetId === targetId,
+        );
+      const stationJob = jobFor("STATION", id);
+      const stationPaused = station.serviceStatus !== "AVAILABLE";
+
+      let totalPorts = 0;
+      let onlinePorts = 0;
+      for (const p of station.pillars || []) {
+        for (const port of p.ports || []) {
+          totalPorts++;
+          if (
+            port.lastSignalAt &&
+            nowMs - Date.parse(port.lastSignalAt) <= 120000
+          )
+            onlinePorts++;
+        }
+      }
+
+      const syncBar = h(
+        "div",
+        { class: "p2-sync-bar" },
+        h(
+          "div",
+          { class: "p2-sync-meta" },
+          pill(service(station.serviceStatus), statusTone(station.serviceStatus)),
+          h(
+            "span",
+            { class: "p2-sync-summary" },
+            `Kết nối: ${onlinePorts}/${totalPorts} cổng · Đồng bộ ${clockTime(station.serverTime)}`,
+          ),
+        ),
+        u.button("Làm mới", () => syncNow(), "secondary"),
+      );
+
+      const stationActions = u.actions(
+        stationJob && ["ACTIVE", "OUT_OF_SERVICE"].includes(stationJob.state)
+          ? u.button(
+              "Phục vụ lại trạm",
+              () => restoreJob(stationJob, id),
+              "primary",
+            )
+          : station.serviceStatus !== "AVAILABLE" && !stationJob
+            ? u.button(
+                "Bật phục vụ trạm",
+                () => activate("stations", id, station.configVersion, () => detail(id)),
+                "primary",
+              )
+            : null,
+        u.button("Sửa thông tin", () => {
+          stopPoll();
           u.dialog(
             "Thông tin trạm",
             u.form(
@@ -118,16 +241,15 @@ export async function stations(context) {
                   ...metadata(f),
                   reason: u.value(f, "reason"),
                 });
+                await refresh();
                 await detail(id);
               },
             ),
-          ),
-        ),
+          );
+        }),
         u.button("Thêm trụ", () => addPillar(station)),
-        u.button("Bật phục vụ trạm", () =>
-          activate("stations", id, station.configVersion, () => detail(id)),
-        ),
-        u.button("Giờ mở / bảo trì", () =>
+        u.button("Giờ mở / bảo trì", () => {
+          stopPoll();
           beginChange(
             context,
             {
@@ -137,60 +259,101 @@ export async function stations(context) {
               stationId: id,
               openingWindows: station.openingWindows,
             },
-            () => detail(id),
-          ),
-        ),
-      ),
-      content,
-    );
-    for (const pillar of station.pillars || []) {
-      const ports = h("div", { class: "p2-port-list" });
-      content.append(
-        u.card(
-          pillar.label || pillar.code,
-          service(pillar.serviceStatus),
-          u.actions(
-            u.button("Thêm cổng", () => addPort(station, pillar)),
-            u.button("Sửa tên trụ", () =>
-              rename("pillars", pillar.pillarId, pillar, () => detail(id)),
-            ),
-            u.button("Bật phục vụ trụ", () =>
-              activate("pillars", pillar.pillarId, pillar.version, () =>
-                detail(id),
-              ),
-            ),
-            u.button("Bảo trì trụ", () =>
-              beginChange(
-                context,
-                {
-                  type: "PILLAR",
-                  id: pillar.pillarId,
-                  version: pillar.version,
-                  stationId: id,
-                },
-                () => detail(id),
-              ),
-            ),
-          ),
-          ports,
-        ),
+            async () => {
+              await refresh();
+              await detail(id);
+            },
+          );
+        }),
       );
-      for (const port of pillar.ports || []) {
-        const connected =
-          port.lastSignalAt &&
-          Date.now() - Date.parse(port.lastSignalAt) <= 120000;
-        ports.append(
-          u.card(
+
+      const pillarNodes = [];
+      for (const pillar of station.pillars || []) {
+        const pillarJob = jobFor("PILLAR", pillar.pillarId);
+        const pillarEffectiveStatus =
+          pillar.serviceStatus !== "AVAILABLE"
+            ? pillar.serviceStatus
+            : stationPaused
+              ? "PAUSED_BY_STATION"
+              : "AVAILABLE";
+        const pillarLabel =
+          pillarEffectiveStatus === "PAUSED_BY_STATION"
+            ? "Tạm ngừng theo trạm"
+            : service(pillar.serviceStatus);
+        const pillarTone =
+          pillarEffectiveStatus === "PAUSED_BY_STATION"
+            ? "is-warn"
+            : statusTone(pillar.serviceStatus);
+
+        const ports = h("div", { class: "p2-port-list" });
+        for (const port of pillar.ports || []) {
+          const portJob = jobFor("PORT", port.portId);
+          const connected =
+            port.lastSignalAt &&
+            nowMs - Date.parse(port.lastSignalAt) <= 120000;
+          const parentPaused =
+            stationPaused || pillar.serviceStatus !== "AVAILABLE";
+
+          let effectivePortLabel = service(port.serviceStatus);
+          let effectivePortTone = statusTone(port.serviceStatus);
+          if (port.serviceStatus === "AVAILABLE") {
+            if (stationPaused) {
+              effectivePortLabel = "Tạm ngừng theo trạm";
+              effectivePortTone = "is-warn";
+            } else if (pillar.serviceStatus !== "AVAILABLE") {
+              effectivePortLabel = "Tạm ngừng theo trụ";
+              effectivePortTone = "is-warn";
+            } else if (!connected) {
+              effectivePortLabel = "Mất tín hiệu";
+              effectivePortTone = "is-off";
+            }
+          }
+
+          const signalText = connected
+            ? `Đang kết nối · tín hiệu ${relativeAgo(port.lastSignalAt, nowMs)}`
+            : port.lastSignalAt
+              ? `Mất tín hiệu · lần cuối ${relativeAgo(port.lastSignalAt, nowMs)}`
+              : "Chưa nhận tín hiệu từ thiết bị";
+
+          const portCard = u.card(
             port.label || port.code,
-            `${port.connectorType} — ${Number(port.ratedPowerW) / 1000} kW — ${connected ? service(port.serviceStatus) : "Chờ tín hiệu thiết bị"}`,
+            `${port.connectorType} · ${Number(port.ratedPowerW) / 1000} kW · ${port.sourceId}/${port.deviceId}`,
+            h(
+              "div",
+              { class: "p2-signal-row" },
+              h("span", {
+                class: `p2-signal-dot ${connected ? "is-ok" : "is-off"}`,
+              }),
+              h("span", {}, signalText),
+            ),
+            portJob
+              ? u.note(
+                  `Đang có hồ sơ bảo trì cổng: ${portJob.reason || "Chưa ghi lý do"}`,
+                  true,
+                )
+              : null,
             u.actions(
+              portJob && ["ACTIVE", "OUT_OF_SERVICE"].includes(portJob.state)
+                ? u.button(
+                    "Phục vụ lại cổng",
+                    () => restoreJob(portJob, id),
+                    "primary",
+                  )
+                : port.serviceStatus !== "AVAILABLE" && !portJob && !parentPaused
+                  ? u.button(
+                      "Bật phục vụ cổng",
+                      () =>
+                        activate("ports", port.portId, port.version, () =>
+                          detail(id),
+                        ),
+                      "primary",
+                    )
+                  : null,
               u.button("Sửa tên cổng", () =>
                 rename("ports", port.portId, port, () => detail(id)),
               ),
-              u.button("Bật phục vụ cổng", () =>
-                activate("ports", port.portId, port.version, () => detail(id)),
-              ),
-              u.button("Thông số / bảo trì", () =>
+              u.button("Thông số / bảo trì", () => {
+                stopPoll();
                 beginChange(
                   context,
                   {
@@ -200,21 +363,121 @@ export async function stations(context) {
                     stationId: id,
                     ...port,
                   },
-                  () => detail(id),
-                ),
-              ),
+                  async () => {
+                    await refresh();
+                    await detail(id);
+                  },
+                );
+              }),
             ),
+          );
+          const portHeading = portCard.querySelector(".p2-record-heading");
+          if (portHeading)
+            portHeading.append(pill(effectivePortLabel, effectivePortTone));
+          ports.append(portCard);
+        }
+
+        const pillarCard = u.card(
+          pillar.label || pillar.code,
+          `${(pillar.ports || []).length} cổng sạc`,
+          pillarJob
+            ? u.note(
+                `Đang có hồ sơ bảo trì trụ: ${pillarJob.reason || "Chưa ghi lý do"}${stationJob ? " (cần phục vụ lại trạm trước)" : ""}`,
+                true,
+              )
+            : null,
+          u.actions(
+            pillarJob &&
+              ["ACTIVE", "OUT_OF_SERVICE"].includes(pillarJob.state) &&
+              !stationJob
+              ? u.button(
+                  "Phục vụ lại trụ",
+                  () => restoreJob(pillarJob, id),
+                  "primary",
+                )
+              : pillar.serviceStatus !== "AVAILABLE" &&
+                  !pillarJob &&
+                  !stationPaused
+                ? u.button(
+                    "Bật phục vụ trụ",
+                    () =>
+                      activate("pillars", pillar.pillarId, pillar.version, () =>
+                        detail(id),
+                      ),
+                    "primary",
+                  )
+                : null,
+            u.button("Thêm cổng", () => addPort(station, pillar)),
+            u.button("Sửa tên trụ", () =>
+              rename("pillars", pillar.pillarId, pillar, () => detail(id)),
+            ),
+            u.button("Bảo trì trụ", () => {
+              stopPoll();
+              beginChange(
+                context,
+                {
+                  type: "PILLAR",
+                  id: pillar.pillarId,
+                  version: pillar.version,
+                  stationId: id,
+                },
+                async () => {
+                  await refresh();
+                  await detail(id);
+                },
+              );
+            }),
           ),
+          ports,
         );
+        const pillarHeading = pillarCard.querySelector(".p2-record-heading");
+        if (pillarHeading) pillarHeading.append(pill(pillarLabel, pillarTone));
+        pillarNodes.push(pillarCard);
       }
-    }
-    if (!station.pillars?.length)
-      content.append(
-        u.note("Chưa có trụ. Thêm trụ rồi khai báo cổng để kết nối mô phỏng."),
+
+      if (!pillarNodes.length)
+        pillarNodes.push(
+          u.note("Chưa có trụ. Thêm trụ rồi khai báo cổng để kết nối mô phỏng."),
+        );
+
+      root.replaceChildren(
+        syncBar,
+        stationJob
+          ? u.note(
+              `Trạm đang trong hồ sơ bảo trì: ${stationJob.reason || "Chưa ghi lý do"}.`,
+              true,
+            )
+          : null,
+        stationActions,
+        ...pillarNodes,
       );
-    content.append(u.button("Làm mới tín hiệu", () => detail(id)));
+    }
+
+    async function syncNow() {
+      const fresh = await u.api(`/operator/stations/${enc(id)}/config`);
+      if (root.isConnected) renderDetail(fresh);
+      return fresh;
+    }
+
+    const initial = await u.api(`/operator/stations/${enc(id)}/config`);
+    u.dialog(initial.name, root);
+    renderDetail(initial);
+
+    pollTimer = setInterval(async () => {
+      if (!root.isConnected) {
+        stopPoll();
+        return;
+      }
+      try {
+        await syncNow();
+      } catch {
+        // Bỏ qua lỗi mạng tạm thời trong lần đồng bộ nền.
+      }
+    }, 5000);
   }
+
   function activate(kind, id, version, done) {
+    stopPoll();
     u.confirm(
       "Bật phục vụ",
       "Hệ thống sẽ kiểm tra tín hiệu, bàn giao và các điều kiện vận hành trước khi nhận đặt mới.",
@@ -228,7 +491,9 @@ export async function stations(context) {
       },
     );
   }
+
   function rename(kind, id, data, done) {
+    stopPoll();
     u.dialog(
       "Đổi tên hiển thị",
       u.form(
@@ -243,12 +508,15 @@ export async function stations(context) {
             label: u.value(f, "label"),
             reason: u.value(f, "reason"),
           });
+          await refresh();
           await done();
         },
       ),
     );
   }
+
   function addPillar(station) {
+    stopPoll();
     u.dialog(
       "Thêm trụ sạc",
       u.form(
@@ -260,12 +528,15 @@ export async function stations(context) {
             label: u.value(f, "label"),
             reason: u.value(f, "reason"),
           });
+          await refresh();
           await detail(station.stationId);
         },
       ),
     );
   }
+
   function addPort(station, pillar) {
+    stopPoll();
     u.dialog(
       "Thêm cổng sạc",
       u.note(
@@ -317,10 +588,12 @@ export async function stations(context) {
               ].map((key) => [key, u.value(f, key)]),
             ),
           );
+          await refresh();
           await detail(station.stationId);
         },
       ),
     );
   }
+
   await refresh();
 }

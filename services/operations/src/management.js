@@ -66,14 +66,24 @@ export function windows(value) {
       fail(400, "VALIDATION_ERROR");
   return result;
 }
-export function page(data, query = {}, id = "id", at = "created_at") {
+export function page(
+  data,
+  query = {},
+  id = "id",
+  at = "created_at",
+  desc = false,
+) {
   const limit = query.limit === undefined ? 50 : Number(query.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 50)
     fail(400, "VALIDATION_ERROR");
   data = [...data].sort(
     (a, b) =>
-      new Date(a[at]) - new Date(b[at]) ||
-      String(a[id]).localeCompare(String(b[id])),
+      (desc
+        ? new Date(b[at]) - new Date(a[at])
+        : new Date(a[at]) - new Date(b[at])) ||
+      (desc
+        ? String(b[id]).localeCompare(String(a[id]))
+        : String(a[id]).localeCompare(String(b[id]))),
   );
   if (query.cursor) {
     let cur;
@@ -89,11 +99,13 @@ export function page(data, query = {}, id = "id", at = "created_at") {
       typeof cur[1] !== "string"
     )
       fail(400, "VALIDATION_ERROR");
-    data = data.filter(
-      (r) =>
-        new Date(r[at]).getTime() > cur[0] ||
-        (new Date(r[at]).getTime() === cur[0] && String(r[id]) > cur[1]),
-    );
+    data = data.filter((r) => {
+      const t = new Date(r[at]).getTime(),
+        k = String(r[id]);
+      return desc
+        ? t < cur[0] || (t === cur[0] && k < cur[1])
+        : t > cur[0] || (t === cur[0] && k > cur[1]);
+    });
   }
   const items = data.slice(0, limit),
     last = items.at(-1);
