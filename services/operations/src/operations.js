@@ -156,28 +156,54 @@ export class Operations {
       effectiveAt: iso(t.effective_at),
     };
   }
-  async availability(c, port, station, startAt, endAt) {
+  async portFacts(c, { startAt, endAt }, where, args, portId = null) {
+    const ports = await rows(
+      c,
+      `SELECT p.*, pl.service_status AS pillar_status,
+      EXISTS(SELECT 1 FROM maintenance_job j WHERE j.station_id=p.station_id AND j.state<>'RESTORED'
+        AND (j.target_type='STATION' OR (j.target_type='PILLAR' AND j.target_id=p.pillar_id)
+          OR (j.target_type='PORT' AND j.target_id=p.port_id))) AS blocked,
+      EXISTS(SELECT 1 FROM port_hold h WHERE h.port_id=p.port_id) AS held,
+      EXISTS(SELECT 1 FROM booking_slot b WHERE b.port_id=p.port_id AND b.slot_start>=? AND b.slot_start<?) AS conflict
+      FROM station s JOIN port p ON p.station_id=s.station_id LEFT JOIN pillar pl ON pl.pillar_id=p.pillar_id
+      WHERE ${where} ${portId ? "AND p.port_id=?" : ""} ORDER BY p.port_id`,
+      [
+        startAt ? sqlTime(startAt) : null,
+        endAt ? sqlTime(endAt) : null,
+        ...args,
+        ...(portId ? [portId] : []),
+      ],
+    );
     const windows = await rows(
       c,
-      "SELECT * FROM opening_window WHERE station_id=?",
-      [station.station_id],
+      `SELECT w.* FROM opening_window w JOIN station s ON s.station_id=w.station_id
+      WHERE ${where} ORDER BY w.day_of_week,w.start_minute`,
+      args,
     );
-    const pillar = port.pillar_id
-      ? await one(c, "SELECT * FROM pillar WHERE pillar_id=?", [port.pillar_id])
-      : null;
-    const blocked = this.management
-      ? (await this.management.jobsForPort(c, port)).length > 0
-      : false;
-    const serviceStatus = blocked
+    return [ports, windows];
+  }
+  // Re-read using the caller's transaction after acquiring booking/START locks.
+  async availability(c, port, station, startAt, endAt) {
+    const interval = { startAt, endAt };
+    const [[current], windows] = await this.portFacts(
+      c,
+      interval,
+      "s.station_id=?",
+      [station.station_id],
+      port.port_id,
+    );
+    if (!current) fail(409, "PORT_UNAVAILABLE");
+    return this.describeAvailability(current, station, interval, windows);
+  }
+  describeAvailability(port, station, { startAt, endAt }, windows) {
+    const serviceStatus = Number(port.blocked)
       ? "MAINTENANCE"
       : [
           station.service_status,
-          pillar?.service_status || "AVAILABLE",
+          port.pillar_status || "AVAILABLE",
           port.service_status,
         ].find((s) => s !== "AVAILABLE") || "AVAILABLE";
-    const held = Boolean(
-      await one(c, "SELECT 1 FROM port_hold WHERE port_id=?", [port.port_id]),
-    );
+    const held = Boolean(Number(port.held));
     const disconnected = signalDisconnected(port.last_signal_at, this.now());
     let bookableIntervals = [];
     if (
@@ -187,12 +213,7 @@ export class Operations {
       !disconnected &&
       coversOpening(startAt, endAt, windows)
     ) {
-      const conflict = await one(
-        c,
-        "SELECT 1 FROM booking_slot WHERE port_id=? AND slot_start>=? AND slot_start<? LIMIT 1",
-        [port.port_id, sqlTime(startAt), sqlTime(endAt)],
-      );
-      if (!conflict)
+      if (!Number(port.conflict))
         bookableIntervals = [{ startAt: iso(startAt), endAt: iso(endAt) }];
     }
     return {
@@ -233,7 +254,25 @@ export class Operations {
       radius > 20000
     )
       fail(400, "VALIDATION_ERROR");
-    const stations = await rows(this.pool, "SELECT * FROM station");
+    // A latitude band is safe at the antimeridian and poles. Check exact distances below.
+    const halfWidth = (radius * 180) / (Math.PI * 6371);
+    const bounds = [lat - halfWidth, lat + halfWidth];
+    const where = "s.latitude BETWEEN ? AND ?";
+    const stations = await rows(
+      this.pool,
+      `SELECT s.*,
+      (SELECT price_vnd_per_kwh FROM tariff WHERE station_id=s.station_id AND effective_at<=? ORDER BY effective_at DESC LIMIT 1) AS price
+      FROM station s WHERE ${where}`,
+      [sqlTime(this.now()), ...bounds],
+    );
+    const [allPorts, windows] = await this.portFacts(
+      this.pool,
+      interval,
+      where,
+      bounds,
+    );
+    const portsByStation = Map.groupBy(allPorts, (p) => p.station_id);
+    const windowsByStation = Map.groupBy(windows, (w) => w.station_id);
     const result = [];
     for (const s of stations) {
       const rad = (x) => (x * Math.PI) / 180,
@@ -245,26 +284,28 @@ export class Operations {
       const distanceKm =
         6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
       if (distanceKm > radius) continue;
-      const ports = await rows(
-        this.pool,
-        "SELECT * FROM port WHERE station_id=?",
-        [s.station_id],
-      );
+      const ports = portsByStation.get(s.station_id) || [];
       let matching = false;
       for (const p of ports) {
-        if (query.connectorType && p.connector_type !== query.connectorType)
+        if (
+          query.connectorType &&
+          p.connector_type.toUpperCase() !==
+            String(query.connectorType).trim().toUpperCase()
+        )
           continue;
-        const available = await this.availability(
-          this.pool,
+        const available = this.describeAvailability(
           p,
           s,
-          interval.startAt,
-          interval.endAt,
+          interval,
+          windowsByStation.get(s.station_id) || [],
         );
-        if (!interval.startAt || available.bookableIntervals.length)
+        if (!interval.startAt || available.bookableIntervals.length) {
           matching = true;
+          break;
+        }
       }
       if (!matching) continue;
+      if (s.price == null) fail(409, "TARIFF_UNAVAILABLE");
       result.push({
         stationId: s.station_id,
         code: s.code,
@@ -275,9 +316,7 @@ export class Operations {
         latitude: Number(s.latitude),
         longitude: Number(s.longitude),
         distanceKm: Number(distanceKm.toFixed(3)),
-        currentPriceVndPerKwh: (
-          await this.currentTariff(this.pool, s.station_id)
-        ).priceVndPerKwh,
+        currentPriceVndPerKwh: String(s.price),
         connectorTypes: [...new Set(ports.map((p) => p.connector_type))],
       });
     }
@@ -302,18 +341,13 @@ export class Operations {
         id,
       ]);
     if (!s) fail(404, "NOT_FOUND");
-    const ports = await rows(
+    const [ports, windows] = await this.portFacts(
       this.pool,
-      "SELECT * FROM port WHERE station_id=? ORDER BY port_id",
+      interval,
+      "s.station_id=?",
       [id],
     );
-    const openingWindows = (
-      await rows(
-        this.pool,
-        "SELECT * FROM opening_window WHERE station_id=? ORDER BY day_of_week,start_minute",
-        [id],
-      )
-    ).map((w) => ({
+    const openingWindows = windows.map((w) => ({
       dayOfWeek: w.day_of_week,
       startMinute: w.start_minute,
       endMinute: w.end_minute,
@@ -329,13 +363,7 @@ export class Operations {
         connectorType: p.connector_type,
         ratedPowerW: String(p.rated_power_w),
         sourceId: p.source_id,
-        ...(await this.availability(
-          this.pool,
-          p,
-          s,
-          interval.startAt,
-          interval.endAt,
-        )),
+        ...this.describeAvailability(p, s, interval, windows),
       });
     return {
       stationId: id,
@@ -407,7 +435,7 @@ export class Operations {
             ),
           )
         : 0,
-      staleData: !last || this.now() - last > 30000,
+      staleData: isOpen(s.status) && (!last || this.now() - last > 30000),
       disconnected: signalDisconnected(s.last_meter_at, this.now()),
       tariffVersion: s.tariff_version,
       priceVndPerKwh: String(s.price_vnd_per_kwh),
@@ -537,6 +565,67 @@ export class Operations {
       query.cursor,
     );
   }
+  async delivery(c, session) {
+    if (!session?.finalized_at) return {};
+    const job = await one(
+      c,
+      "SELECT status,last_error,attempts FROM outbox WHERE aggregate_id=? AND kind='SessionFinalized.v1'",
+      [session.session_id],
+    );
+    if (job?.status !== "REVIEW") return {};
+    return {
+      invoiceReview: true,
+      reviewCode: /^BILLING_HTTP_(400|409|422)$/.test(job.last_error)
+        ? job.last_error
+        : "BILLING_REVIEW",
+      deliveryAttempts: job.attempts,
+    };
+  }
+  async retryInvoice(actor, id, key, body, correlation) {
+    if (
+      !body ||
+      Object.keys(body).some(
+        (k) => !["reason", "expectedAttempts"].includes(k),
+      ) ||
+      !Number.isSafeInteger(body.expectedAttempts) ||
+      typeof body.reason !== "string" ||
+      !body.reason.trim() ||
+      body.reason.length > 200
+    )
+      fail(400, "VALIDATION_ERROR");
+    return transaction(this.pool, async (c) => {
+      const { session: s } = await this.lockSession(c, id);
+      await this.management.grant(c, actor, s.station_id, "can_verify_payment");
+      return this.receipt(
+        c,
+        actor,
+        "RETRY_INVOICE",
+        id,
+        key,
+        body,
+        async () => {
+          const result = await rows(
+            c,
+            "UPDATE outbox SET status='RETRY',next_attempt_at=? WHERE kind='SessionFinalized.v1' AND aggregate_id=? AND status='REVIEW' AND attempts=?",
+            [sqlTime(this.now()), id, body.expectedAttempts],
+          );
+          if (!result.affectedRows) fail(409, "STATE_CHANGED");
+          await this.audit(
+            c,
+            actor.id,
+            "INVOICE_REQUEUED",
+            id,
+            { stationId: s.station_id, reason: body.reason },
+            correlation,
+          );
+          return {
+            status: 202,
+            body: { sessionId: id, invoiceState: "PENDING_CREATION" },
+          };
+        },
+      );
+    });
+  }
   async bookingDetail(actor, id) {
     this.customer(actor);
     const b = await one(
@@ -552,6 +641,7 @@ export class Operations {
     );
     return {
       ...this.bookingView(b),
+      ...(await this.delivery(this.pool, s)),
       invoiceState: s?.finalized_at ? "PENDING_CREATION" : "NOT_ELIGIBLE",
       sessionId: s?.session_id ?? null,
       sessionStatus: s?.status ?? null,
@@ -787,6 +877,13 @@ export class Operations {
       "SELECT last_signal_at FROM port WHERE port_id=?",
       [s.port_id],
     );
+    const reading =
+      s.last_meter_at &&
+      (await one(
+        this.pool,
+        "SELECT power_w FROM meter_reading WHERE session_id=? AND occurred_at=? ORDER BY sequence_no DESC LIMIT 1",
+        [id, s.last_meter_at],
+      ));
     const stopRequested = Boolean(
       await one(
         this.pool,
@@ -796,6 +893,12 @@ export class Operations {
     );
     return {
       ...this.sessionView(s),
+      ...(await this.delivery(this.pool, s)),
+      powerW: s.stopped_at
+        ? "0"
+        : reading?.power_w == null
+          ? null
+          : String(reading.power_w),
       disconnected: signalDisconnected(p?.last_signal_at, this.now()),
       stopRequested,
       canRequestStop: Boolean(
@@ -975,11 +1078,6 @@ export class Operations {
   async sales(actor, query) {
     if (actor.role !== "MANAGER") fail(403, "ACCESS_DENIED");
     if (query.stationId) await this.granted(this.pool, actor, query.stationId);
-    const data = await rows(
-      this.pool,
-      "SELECT b.* FROM booking b JOIN station_grant g ON g.station_id=b.station_id WHERE g.account_id=? AND g.enabled=TRUE ORDER BY b.created_at DESC,b.booking_id",
-      [actor.id],
-    );
     let from = -Infinity,
       to = Infinity;
     const dateBound = (value, end) => {
@@ -989,18 +1087,43 @@ export class Operations {
     if (query.from) from = dateBound(query.from, false);
     if (query.to) to = dateBound(query.to, true);
     if (from >= to) fail(400, "VALIDATION_ERROR");
-    return this.page(
-      data
-        .filter(
-          (b) =>
-            (!query.stationId || query.stationId === b.station_id) &&
-            (!query.status || query.status === b.status) &&
-            new Date(b.created_at).getTime() >= from &&
-            new Date(b.created_at).getTime() < to,
-        )
-        .map((b) => this.bookingView(b)),
-      query.cursor,
+    const offset = Number(query.cursor ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0)
+      fail(400, "VALIDATION_ERROR");
+    const args = [actor.id];
+    let sql =
+      "SELECT b.* FROM booking b JOIN station_grant g ON g.station_id=b.station_id WHERE g.account_id=? AND g.enabled=TRUE";
+    for (const [column, value] of [
+      ["station_id", query.stationId],
+      ["port_id", query.portId],
+      ["status", query.status],
+    ]) {
+      if (!value) continue;
+      sql += " AND b." + column + "=?";
+      args.push(identifier(value));
+    }
+    if (query.review === "true")
+      sql +=
+        " AND EXISTS (SELECT 1 FROM outbox o WHERE o.aggregate_id=b.session_id AND o.kind='SessionFinalized.v1' AND o.status='REVIEW')";
+    if (query.from) {
+      sql += " AND b.created_at>=?";
+      args.push(sqlTime(from));
+    }
+    if (query.to) {
+      sql += " AND b.created_at<?";
+      args.push(sqlTime(to));
+    }
+    const data = await rows(
+      this.pool,
+      sql +
+        " ORDER BY b.created_at DESC,b.booking_id LIMIT 51 OFFSET " +
+        offset,
+      args,
     );
+    return {
+      items: data.slice(0, 50).map((b) => this.bookingView(b)),
+      nextCursor: data.length > 50 ? String(offset + 50) : null,
+    };
   }
   async saleDetail(actor, id) {
     return transaction(this.pool, async (c) => {
@@ -1025,7 +1148,9 @@ export class Operations {
           new Date(b.end_at).getTime() > this.now() &&
           !(s && (s.started_at || s.open_customer)),
         booking: this.bookingView(b),
-        session: s ? this.sessionView(s) : null,
+        session: s
+          ? { ...this.sessionView(s), ...(await this.delivery(c, s)) }
+          : null,
         invoiceState: s?.finalized_at ? "PENDING_CREATION" : "NOT_ELIGIBLE",
       };
     });

@@ -25,7 +25,7 @@ test(
         "admin",
       process.env.E2E_ADMIN_PASSWORD ||
         process.env.ADMIN_PASSWORD ||
-        "LocalAdmin123!",
+        "Demo123!",
     );
     const createAccount = async (identifier, role, stationCreate = false) => {
       const response = await admin("/admin/accounts", {
@@ -313,6 +313,19 @@ test(
         (r) => r.body.invoice?.status === "PAID",
         "Thanh toán chưa được xác minh",
       );
+    const filteredBookings = await manager(
+      `/operator/sales?stationId=${stationId}&portId=${portId}`,
+    );
+    assert.ok(
+      filteredBookings.body.items.some(
+        (b) => b.bookingId === booked.body.bookingId,
+      ),
+    );
+    assert.deepEqual(
+      (await manager(`/operator/sales?stationId=${stationId}&portId=missing`))
+        .body.items,
+      [],
+    );
     const sale = await manager(`/operator/sales/${booked.body.bookingId}`);
     console.info("P2 finalized invoice and simulated payment passed");
     assert.equal(sale.body.canVerifyPayment, true);
@@ -358,6 +371,22 @@ test(
       month: "2-digit",
       day: "2-digit",
     }).format(new Date(verified.body.collection.recordedSuccessAt));
+    const paidInvoices = await manager(
+      `/operator/invoices?stationId=${stationId}&invoiceStatus=PAID&attemptStatus=SUCCEEDED`,
+    );
+    assert.equal(paidInvoices.status, 200, JSON.stringify(paidInvoices));
+    assert.deepEqual(
+      paidInvoices.body.items.map((i) => i.invoiceId),
+      [invoice.invoiceId],
+    );
+    assert.deepEqual(
+      (
+        await manager(
+          `/operator/invoices?stationId=${stationId}&invoiceStatus=UNPAID`,
+        )
+      ).body.items,
+      [],
+    );
     const totals = await manager(
       `/operator/collections/summary?stationId=${stationId}&from=${today}&to=${today}`,
     );
@@ -480,7 +509,10 @@ test(
         body: {},
       });
       assert.equal(repeated.status, 200);
-      assert.equal(repeated.body.cancellationReason, booking.body.cancellationReason);
+      assert.equal(
+        repeated.body.cancellationReason,
+        booking.body.cancellationReason,
+      );
       assert.deepEqual((await buyer(`/bookings/${id}`)).body, booking.body);
     }
     console.info(

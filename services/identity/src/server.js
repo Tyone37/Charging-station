@@ -1,6 +1,12 @@
+import { lookup } from "node:dns/promises";
+import { hostname } from "node:os";
 import { createApp } from "./app.js";
 import { createStore } from "./store.js";
 
+if (process.env.ADVERTISE_CONTAINER_IP === "true") {
+  const { address } = await lookup(hostname(), { family: 4 });
+  process.env.BASE_URL = "http://" + address + ":" + process.env.PORT;
+}
 const env = process.env;
 if (!env.INTERNAL_KEY) throw new Error("INTERNAL_KEY is required");
 const store = await createStore();
@@ -14,14 +20,15 @@ const server = app.listen(port, "0.0.0.0", () =>
   console.log(`Identity listening on ${port}`),
 );
 const registry = env.REGISTRY_URL || "http://registry:8082";
-const instancePath = `${registry}/internal/v1/registry/services/identity/instances/${encodeURIComponent(env.INSTANCE_ID || "identity-1")}`;
+const instancePath = `${registry}/internal/v1/registry/services/identity/instances/${encodeURIComponent(env.INSTANCE_ID || crypto.randomUUID())}`;
 async function register() {
   try {
+    await store.ready();
     const res = await fetch(instancePath, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
-        "X-Internal-Key": env.INTERNAL_KEY,
+        "X-Internal-Key": env.REGISTRY_IDENTITY_KEY || env.INTERNAL_KEY,
       },
       body: JSON.stringify({
         baseUrl: env.BASE_URL || `http://identity:${port}`,
@@ -40,7 +47,9 @@ async function stop() {
   clearInterval(heartbeat);
   await fetch(instancePath, {
     method: "DELETE",
-    headers: { "X-Internal-Key": env.INTERNAL_KEY },
+    headers: {
+      "X-Internal-Key": env.REGISTRY_IDENTITY_KEY || env.INTERNAL_KEY,
+    },
     signal: AbortSignal.timeout(2000),
   }).catch(() => {});
   server.close(async () => {

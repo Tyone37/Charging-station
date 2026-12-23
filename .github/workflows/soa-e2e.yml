@@ -1,0 +1,54 @@
+name: SOA E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COMPOSE_PROJECT_NAME: tramtest-ci
+      COMPOSE_ENV_FILES: .env.example
+      P1_URL: http://127.0.0.1:3000
+      RUN_E2E: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+      - name: Build disposable services and start MySQL
+        run: |
+          echo "Commit $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          npm ci --prefix services/operations --ignore-scripts
+          docker compose up -d --build --wait --wait-timeout 180
+      - name: P1 and automatic payment
+        run: node --test tests/end-to-end/p1.test.mjs | tee p1.log
+        shell: bash
+      - name: P2 and manual reconciliation
+        env:
+          E2E_MANUAL_PAYMENT: "1"
+        shell: bash
+        run: |
+          docker compose -f compose.yaml -f compose.e2e-manual.yaml up -d --no-deps --wait billing payment
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 "$P1_URL/health"
+          node --test tests/end-to-end/p2.test.mjs | tee p2.log
+      - name: Identity failover and process recovery
+        env:
+          RUN_SOA: "1"
+        run: node --test tests/end-to-end/soa.test.mjs | tee soa.log
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: soa-${{ github.sha }}
+          path: "*.log"
+          retention-days: 7
+      - if: always()
+        run: docker compose down --volumes

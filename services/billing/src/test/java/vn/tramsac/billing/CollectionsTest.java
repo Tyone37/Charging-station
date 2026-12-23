@@ -10,6 +10,36 @@ import org.junit.jupiter.api.Test;
 
 class CollectionsTest extends P2TestSupport {
   @Test
+  void invoiceSearchFiltersBeforePagingAndRespectsStationAndLocalDay() {
+    String station = "filter-" + scope;
+    String id = invoice("11000", station);
+    attempt(id);
+    invoice("12000", station);
+    attempt(invoice("10000", station + "-other"));
+    db.update(
+        "UPDATE invoices SET created_at=? WHERE invoice_id=?", "2026-12-03T17:00:00.001Z", id);
+    var filters =
+        Map.of(
+            "invoiceStatus",
+            "UNPAID",
+            "attemptStatus",
+            "PENDING",
+            "from",
+            "2026-12-04",
+            "to",
+            "2026-12-04");
+    var results = (List<?>) collections.invoices(List.of(station), filters).get("items");
+    assertEquals(1, results.size());
+    assertEquals(id, ((Map<?, ?>) results.getFirst()).get("invoiceId"));
+    assertEquals(
+        List.of(),
+        collections.invoices(List.of(station), Map.of("invoiceStatus", "PAID")).get("items"));
+    assertThrows(
+        Api.Error.class,
+        () -> collections.invoices(List.of(station), Map.of("attemptStatus", "BAD")));
+  }
+
+  @Test
   void sc05SumsUniqueCollectionsAndExcludesUnpaidPendingAndZero() {
     String station = "sc05-" + scope;
     String invoice = paid("38500", station, Instant.parse("2026-12-03T17:01:00Z"));

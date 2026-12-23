@@ -23,6 +23,7 @@ export function beginChange(context, target, done = async () => {}) {
           [
             ["Type2", "Type 2"],
             ["CCS2", "CCS2"],
+            ["CHADEMO", "CHAdeMO"],
           ],
           target.connectorType,
         ),

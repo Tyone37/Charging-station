@@ -47,6 +47,7 @@ class BillingController {
 
   @GetMapping("/health")
   Map<String, Object> health() {
+    service.ready();
     return Map.of("status", "ok", "service", "billing");
   }
 

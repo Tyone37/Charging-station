@@ -73,7 +73,7 @@ async function applyMigrationStatement(c, statement) {
     }
   }
   const index = statement.match(
-    /^ALTER TABLE (\w+) ADD UNIQUE KEY (\w+)\(([^)]+)\)$/i,
+    /^ALTER TABLE (\w+) ADD (?:UNIQUE )?KEY (\w+)\(([^)]+)\)$/i,
   );
   if (index) {
     const [, table, name, columns] = index;
@@ -84,7 +84,10 @@ async function applyMigrationStatement(c, statement) {
     );
     if (existing.length) {
       if (
-        existing.some((i) => Number(i.NON_UNIQUE) !== 0) ||
+        existing.some(
+          (i) =>
+            Number(i.NON_UNIQUE) !== (statement.includes("ADD UNIQUE") ? 0 : 1),
+        ) ||
         existing.map((i) => i.COLUMN_NAME).join(",") !==
           columns.replaceAll(" ", "")
       )
@@ -110,6 +113,7 @@ export async function migrate(pool) {
       "002-p2.sql",
       "003-incident-provenance.sql",
       "004-session-device-snapshot.sql",
+      "005-readiness.sql",
     ]) {
       const sql = await readFile(
         new URL(`../migrations/${file}`, import.meta.url),

@@ -24,6 +24,10 @@ public class BillingService {
     this.json = json;
   }
 
+  void ready() {
+    db.queryForObject("SELECT 1", Integer.class);
+  }
+
   static String hash(String s) {
     try {
       return HexFormat.of()

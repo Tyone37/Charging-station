@@ -17,6 +17,65 @@ class CollectionsService {
     this.db = db;
   }
 
+  Map<String, Object> invoices(List<String> stations, Map<String, String> filters) {
+    String status = filters.get("invoiceStatus"), attempt = filters.get("attemptStatus");
+    if (status != null && !Set.of("UNPAID", "PAID", "NO_PAYMENT_REQUIRED").contains(status))
+      throw Api.invalid();
+    if (attempt != null
+        && !Set.of("PENDING", "VERIFY_PENDING", "FAILED", "SUCCEEDED").contains(attempt))
+      throw Api.invalid();
+    String cursor = filters.getOrDefault("cursor", "");
+    if (cursor.length() > 64) throw Api.invalid();
+    LocalDate first = filters.containsKey("from") ? LocalDate.parse(filters.get("from")) : null;
+    LocalDate last = filters.containsKey("to") ? LocalDate.parse(filters.get("to")) : null;
+    if (first != null && last != null && last.isBefore(first)) throw Api.invalid();
+    if (stations.isEmpty()) return Map.of("items", List.of());
+    var args = new ArrayList<Object>(stations);
+    String sql =
+        "SELECT i.invoice_id,i.booking_id,i.status,i.created_at,i.total_vnd FROM invoices i WHERE"
+            + " i.station_id IN ("
+            + String.join(",", Collections.nCopies(stations.size(), "?"))
+            + ") AND i.invoice_id>?";
+    args.add(cursor);
+    if (status != null) {
+      sql += " AND i.status=?";
+      args.add(status);
+    }
+    if (attempt != null) {
+      sql +=
+          " AND EXISTS (SELECT 1 FROM payment_attempts a WHERE a.invoice_id=i.invoice_id AND"
+              + " a.status=?)";
+      args.add(attempt);
+    }
+    // Existing created_at values are UTC ISO strings with variable fractional precision.
+    if (first != null) {
+      sql += " AND LEFT(i.created_at,19)>=?";
+      args.add(first.atStartOfDay(VN).toInstant().toString().substring(0, 19));
+    }
+    if (last != null) {
+      sql += " AND LEFT(i.created_at,19)<?";
+      args.add(last.plusDays(1).atStartOfDay(VN).toInstant().toString().substring(0, 19));
+    }
+    var items =
+        db.query(
+            sql + " ORDER BY i.invoice_id LIMIT 51",
+            (rs, n) ->
+                Map.of(
+                    "invoiceId",
+                    rs.getString(1),
+                    "bookingId",
+                    rs.getString(2),
+                    "status",
+                    rs.getString(3),
+                    "createdAt",
+                    rs.getString(4),
+                    "totalVnd",
+                    rs.getString(5)),
+            args.toArray());
+    if (items.size() <= 50) return Map.of("items", items);
+    return Map.of("items", items.subList(0, 50), "nextCursor", items.get(49).get("invoiceId"));
+  }
+
   Map<String, Object> summary(List<String> stations, String from, String to) {
     LocalDate first = LocalDate.parse(from), last = LocalDate.parse(to);
     if (!first.toString().equals(from) || !last.toString().equals(to) || last.isBefore(first))

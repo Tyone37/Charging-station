@@ -1,3 +1,4 @@
+import { createDiscovery } from "../../../shared/discovery.mjs";
 import { randomUUID } from "node:crypto";
 import { rows, one, json, transaction } from "./db.js";
 import {
@@ -124,7 +125,16 @@ export class Management {
     this.ops = ops;
     this.pool = ops.pool;
     this.env = env;
+    this.handoverWait = Number(env.HANDOVER_WAIT_MS || 10000);
+    if (!Number.isSafeInteger(this.handoverWait) || this.handoverWait < 0)
+      throw new Error("Invalid HANDOVER_WAIT_MS");
     this.fetch = fetchImpl;
+    if (env.REGISTRY_URL && !env.IDENTITY_URL)
+      this.discover = createDiscovery({
+        registryUrl: env.REGISTRY_URL,
+        internalKey: env.INTERNAL_KEY,
+        fetchImpl,
+      });
   }
   async grant(c, actor, stationId, cap) {
     if (actor.role !== "MANAGER") fail(403, "ACCESS_DENIED");
@@ -199,16 +209,21 @@ export class Management {
   }
   async eligibility(id) {
     try {
-      const response = await this.fetch(
-        `${(this.env.IDENTITY_URL || "http://identity:3001").replace(/\/$/, "")}/internal/v1/accounts/${encodeURIComponent(id)}/eligibility`,
-        {
-          headers: {
-            "X-Internal-Key": this.env.INTERNAL_KEY,
-            "X-Service-Name": "operations",
-          },
-          signal: AbortSignal.timeout(5000),
-        },
-      );
+      const path =
+        "/internal/v1/accounts/" + encodeURIComponent(id) + "/eligibility";
+      const headers = {
+        "X-Internal-Key": this.env.INTERNAL_KEY,
+        "X-Service-Name": "operations",
+      };
+      const response = this.discover
+        ? await this.discover("identity", path, { headers }, true)
+        : await this.fetch(
+            (this.env.IDENTITY_URL || "http://identity:3001").replace(
+              /\/$/,
+              "",
+            ) + path,
+            { headers, signal: AbortSignal.timeout(5000) },
+          );
       if (response.status === 404) fail(404, "NOT_FOUND");
       if (!response.ok) throw new Error("identity");
       const data = await response.json();

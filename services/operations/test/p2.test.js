@@ -968,6 +968,8 @@ test(
             completedSession,
           ]),
         );
+        clock += 11000;
+        await m.sweep();
         detail = await m.incidentDetail(manager, detail.incidentId);
         assert.equal(detail.session.needsReview, false);
         const meterIssue = detail.issues.find(
@@ -1435,7 +1437,7 @@ test(
         .map((b) => b.bookingId),
       reason,
     });
-    async function safetySession(label) {
+    async function safetySession(label, sourceId = "charger-a") {
       const deviceId = `${prefix}-${label}-device`,
         id = (
           await m.createChild(manager, "PORT", pillarId, `${label}-port`, {
@@ -1443,7 +1445,7 @@ test(
             label: "Cổng hồi quy an toàn",
             connectorType: "Type2",
             ratedPowerW: "7200",
-            sourceId: "charger-a",
+            sourceId,
             deviceId,
             reason,
           })
@@ -1456,7 +1458,7 @@ test(
         occurredAt: iso(clock),
         ...extra,
       });
-      await events.process("charger-a", sourceEvent("HEARTBEAT"));
+      await events.process(sourceId, sourceEvent("HEARTBEAT"));
       await m.activate(manager, "PORT", id, `${label}-activate`, {
         expectedVersion: 1,
         reason,
@@ -1469,7 +1471,7 @@ test(
         endAt: iso(start + 3600000),
       });
       clock = start;
-      await events.process("charger-a", sourceEvent("HEARTBEAT"));
+      await events.process(sourceId, sourceEvent("HEARTBEAT"));
       const quote = await ops.startQuote(who, b.body.bookingId),
         started = await ops.start(who, b.body.bookingId, `${label}-start`, {
           acceptedTariffVersion: quote.tariffVersion,
@@ -1483,6 +1485,165 @@ test(
         who,
         event: (type, extra = {}) => sourceEvent(type, { sessionId, ...extra }),
       };
+    }
+    for (const source of ["charger-a", "charger-b"]) {
+      await t.test(
+        source +
+          " fault persists across handover and heartbeat, blocks booking and activation",
+        async () => {
+          const f = await safetySession("outage-" + source, source);
+          const send = (kind, data) =>
+            events.process(source, f.event(kind, data));
+          await send("START_RESULT", {
+            commandId: f.commandId,
+            outcome: "SUCCEEDED",
+            didEnergize: true,
+            connectorOccupied: true,
+            energyWh: "0",
+          });
+          clock += 1000;
+          await send("METER", { sequence: 1, powerW: "2700", energyWh: "1" });
+          assert.equal(
+            (await ops.sessionDetail(f.who, f.sessionId)).powerW,
+            "2700",
+          );
+          const future = Math.ceil((clock + 3600000) / 1800000) * 1800000;
+          const booking = {
+            portId: f.portId,
+            startAt: iso(future),
+            endAt: iso(future + 1800000),
+          };
+          const other = { id: prefix + "-next-" + source, role: "CUSTOMER" };
+          const next = await ops.createBooking(other, "before-fault", booking);
+          const before = await m.bindings(source);
+          await send("SESSION_SIGNAL", { reason: "DEVICE_FAULT" });
+          const after = await m.bindings(source);
+          assert.ok(BigInt(after.revision) > BigInt(before.revision));
+          assert.equal(
+            after.bindings.find((x) => x.portId === f.portId).serviceStatus,
+            "FAULT",
+          );
+          await assert.rejects(
+            ops.createBooking(other, "fault", {
+              ...booking,
+              startAt: booking.endAt,
+              endAt: iso(future + 3600000),
+            }),
+            { code: "PORT_UNAVAILABLE" },
+          );
+          const stop = await one(
+            pool,
+            "SELECT command_id FROM device_command WHERE session_id=? AND kind='STOP'",
+            [f.sessionId],
+          );
+          clock += 2000;
+          await send("STOP_RESULT", {
+            commandId: stop.command_id,
+            outcome: "SUCCEEDED",
+            energyWh: "2",
+            final: true,
+          });
+          clock += 500;
+          await send("HANDOVER", { connectorOccupied: false });
+          await m.sweep();
+          const issues = await rows(
+            pool,
+            "SELECT x.code FROM incident_issue x JOIN incident i USING(incident_id) WHERE i.session_id=? AND x.status='OPEN'",
+            [f.sessionId],
+          );
+          assert.deepEqual(
+            issues.map((x) => x.code),
+            ["DEVICE_FAULT"],
+          );
+          clock = future;
+          await send("HEARTBEAT", {});
+          const q = await ops.startQuote(other, next.body.bookingId);
+          await assert.rejects(
+            ops.start(other, next.body.bookingId, "unsafe", {
+              acceptedTariffVersion: q.tariffVersion,
+            }),
+            { code: "PORT_UNAVAILABLE" },
+          );
+          const p = await one(pool, "SELECT * FROM port WHERE port_id=?", [
+            f.portId,
+          ]);
+          assert.equal(p.service_status, "FAULT");
+          await assert.rejects(
+            m.activate(manager, "PORT", f.portId, "unverified", {
+              expectedVersion: p.version,
+              reason,
+            }),
+            { code: "EVIDENCE_REQUIRED" },
+          );
+
+          const snapshot = await one(
+            pool,
+            "SELECT payload FROM outbox WHERE aggregate_id=?",
+            [f.sessionId],
+          );
+          await rows(
+            pool,
+            "UPDATE outbox SET status='REVIEW',last_error='BILLING_HTTP_422' WHERE aggregate_id=?",
+            [f.sessionId],
+          );
+          const view = await ops.sessionDetail(f.who, f.sessionId);
+          assert.equal(view.invoiceReview, true);
+          const pending = await ops.sales(manager, {
+            stationId,
+            portId: f.portId,
+            review: "true",
+          });
+          assert.deepEqual(
+            pending.items.map((item) => item.bookingId),
+            [view.bookingId],
+          );
+          assert.equal(
+            (await ops.saleDetail(manager, view.bookingId)).session.reviewCode,
+            "BILLING_HTTP_422",
+          );
+          const retry = { expectedAttempts: view.deliveryAttempts, reason };
+          await assert.rejects(
+            ops.retryInvoice(f.who, f.sessionId, "denied", retry),
+            { code: "ACCESS_DENIED" },
+          );
+          const grant = await one(
+            pool,
+            "SELECT can_verify_payment FROM station_grant WHERE account_id=? AND station_id=?",
+            [manager.id, stationId],
+          );
+          await rows(
+            pool,
+            "UPDATE station_grant SET can_verify_payment=TRUE WHERE account_id=? AND station_id=?",
+            [manager.id, stationId],
+          );
+          try {
+            for (let i = 0; i < 2; i++)
+              assert.equal(
+                (await ops.retryInvoice(manager, f.sessionId, "retry", retry))
+                  .status,
+                202,
+              );
+            await assert.rejects(
+              ops.retryInvoice(manager, f.sessionId, "retry-other", retry),
+              { code: "STATE_CHANGED" },
+            );
+            assert.deepEqual(
+              await one(
+                pool,
+                "SELECT payload FROM outbox WHERE aggregate_id=?",
+                [f.sessionId],
+              ),
+              snapshot,
+            );
+          } finally {
+            await rows(
+              pool,
+              "UPDATE station_grant SET can_verify_payment=? WHERE account_id=? AND station_id=?",
+              [grant.can_verify_payment, manager.id, stationId],
+            );
+          }
+        },
+      );
     }
     await t.test(
       "failed START plus conflicting command proof retains hold through HANDOVER until both conflict and release issue are resolved",

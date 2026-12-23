@@ -106,6 +106,11 @@ export class DeviceEvents {
     if (e.eventType === "HEARTBEAT") {
       await this.ops.station(c, initial.station_id);
       context = { port: await this.ops.port(c, e.portId) };
+      if (
+        context.port.source_id !== source ||
+        context.port.device_id !== e.deviceId
+      )
+        fail(403, "SOURCE_BINDING_MISMATCH");
     } else {
       context = await this.ops.lockSession(c, e.sessionId);
       if (
@@ -144,7 +149,10 @@ export class DeviceEvents {
         },
       };
     else {
-      if (initial.source_id === source && initial.device_id === e.deviceId)
+      if (
+        context.port.source_id === source &&
+        context.port.device_id === e.deviceId
+      )
         await rows(c, "UPDATE port SET last_signal_at=? WHERE port_id=?", [
           sqlTime(this.ops.now()),
           e.portId,
@@ -157,7 +165,18 @@ export class DeviceEvents {
         "SELECT * FROM charging_session WHERE session_id=?",
         [s.session_id],
       );
-      if (e.reason === "DEVICE_FAULT")
+      if (e.eventType === "SESSION_SIGNAL" && e.reason === "DEVICE_FAULT") {
+        // Persist the outage independently of the session and connector hold.
+        const outage = await rows(
+          c,
+          "UPDATE port SET service_status='FAULT',version=version+1 WHERE port_id=? AND source_id=? AND device_id=? AND service_status='AVAILABLE'",
+          [s.port_id, source, e.deviceId],
+        );
+        if (outage.affectedRows)
+          await rows(
+            c,
+            "UPDATE binding_revision SET revision=revision+1 WHERE singleton=1",
+          );
         await this.ops.management.ensureIssue(
           c,
           current,
@@ -167,6 +186,7 @@ export class DeviceEvents {
           true,
           true,
         );
+      }
       if (
         current.status === "VERIFY_PENDING" &&
         current.pending_reason &&
@@ -179,16 +199,6 @@ export class DeviceEvents {
           "MISSING_PROOF",
           current.pending_reason,
           current.pending_reason !== "HANDOVER_MISSING",
-          true,
-        );
-      if (current.finalized_at && !current.handover_at)
-        await this.ops.management.ensureIssue(
-          c,
-          current,
-          "HANDOVER_MISSING",
-          "MISSING_PROOF",
-          "handover",
-          false,
           true,
         );
       if (current.needs_review && e.eventType === "START_RESULT")
@@ -464,10 +474,11 @@ export class DeviceEvents {
       (s.stopped_at && at > new Date(s.stopped_at).getTime() + 5000)
     )
       return this.reject(c, s, "METER_TIME_INVALID", e);
+    // For a monotonic series only the adjacent samples and equal sequence matter.
     const readings = await rows(
       c,
-      "SELECT * FROM meter_reading WHERE session_id=? ORDER BY sequence_no",
-      [s.session_id],
+      "(SELECT * FROM meter_reading WHERE session_id=? AND sequence_no<=? ORDER BY sequence_no DESC LIMIT 1) UNION ALL (SELECT * FROM meter_reading WHERE session_id=? AND sequence_no>? ORDER BY sequence_no LIMIT 1)",
+      [s.session_id, e.sequence, s.session_id, e.sequence],
     );
     if (!acceptReading(readings, e))
       return this.reject(c, s, "METER_SEQUENCE_CONFLICT", e);

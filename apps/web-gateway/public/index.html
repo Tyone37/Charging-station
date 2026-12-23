@@ -237,7 +237,7 @@
                       >Chuẩn cổng<select name="connectorType">
                         <option value="">Tất cả chuẩn cổng</option>
                         <option value="CCS2">CCS2</option>
-                        <option value="TYPE2">Type 2</option>
+                        <option value="Type2">Type 2</option>
                         <option value="CHADEMO">CHAdeMO</option>
                       </select></label
                     >
@@ -373,11 +373,32 @@
               <div>
                 <h1>Tra cứu giao dịch</h1>
                 <p class="muted">
-                  Lọc theo ngày tạo lượt đặt, tính theo giờ Việt Nam.
+                  Lọc theo ngày tạo lượt đặt hoặc ngày lập phiếu, tính theo giờ Việt Nam.
                 </p>
               </div>
             </div>
             <form id="sales-filter" class="search-card form-grid">
+            <label>Tra cứu theo<select name="scope">
+              <option value="booking">Lượt đặt</option>
+              <option value="invoice">Phiếu và thanh toán</option>
+              <option value="review">Lỗi lập phiếu</option>
+            </select></label>
+            <label>Cổng sạc<select name="portId">
+              <option value="">Tất cả cổng</option>
+            </select></label>
+            <label hidden>Phiếu<select name="invoiceStatus" disabled>
+              <option value="">Tất cả phiếu</option>
+              <option value="UNPAID">Chưa thanh toán</option>
+              <option value="PAID">Đã thanh toán</option>
+              <option value="NO_PAYMENT_REQUIRED">Không cần thanh toán</option>
+            </select></label>
+            <label hidden>Có lần thanh toán<select name="attemptStatus" disabled>
+              <option value="">Tất cả lần thử</option>
+              <option value="PENDING">Đang xử lý</option>
+              <option value="VERIFY_PENDING">Chờ xác minh</option>
+              <option value="SUCCEEDED">Thành công</option>
+              <option value="FAILED">Thất bại</option>
+            </select></label>
               <label
                 >Trạm<select name="stationId">
                   <option value="">Tất cả trạm được quản lý</option>

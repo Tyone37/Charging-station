@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { beginWindow, control } from "./fixture.mjs";
+import { beginWindow, control, sql } from "./fixture.mjs";
 
 const base = process.env.P1_URL || "http://localhost:3000";
 const items = (value) =>
@@ -86,11 +86,33 @@ test(
         ),
       "Charger sources have not supplied fresh heartbeat signals",
     );
+    const filtered = await customer(
+      "/stations?lat=13.7559&lng=109.2155&radiusKm=20000&connectorType=TYPE2",
+    );
+    assert.ok(items(filtered.body).some((x) => x.stationId === "station-1"));
+    const windowFilter = new URLSearchParams({
+      lat: "13.7559",
+      lng: "109.2155",
+      radiusKm: "20",
+      connectorType: "Type2",
+      startAt: bookingBody.startAt,
+      endAt: bookingBody.endAt,
+    });
+    assert.ok(
+      items((await customer("/stations?" + windowFilter)).body).some(
+        (x) => x.stationId === "station-1",
+      ),
+    );
     const race = await Promise.all([
       customer("/bookings", { method: "POST", body: bookingBody }),
       other("/bookings", { method: "POST", body: bookingBody }),
     ]);
     assert.deepEqual(race.map((x) => x.status).sort(), [201, 409]);
+    assert.ok(
+      !items((await customer("/stations?" + windowFilter)).body).some(
+        (x) => x.stationId === "station-1",
+      ),
+    );
     const winnerIndex = race.findIndex((x) => x.status === 201);
     const winner = winnerIndex === 0 ? customer : other;
     assert.equal(
@@ -162,6 +184,28 @@ test(
       );
       assert.equal(charging.body.canRequestStop, true);
       assert.equal(charging.body.stopRequested, false);
+      const metered = await until(
+        () => customer("/sessions/" + sessionId),
+        (x) => Number(x.body.powerW) > 0,
+        "Expected measured power",
+      );
+      if (portId === "port-a-1") {
+        const station = items((await manager("/operator/stations")).body).find(
+          (s) => s.stationId === "station-1",
+        );
+        const repriced = await manager("/operator/stations/station-1/tariffs", {
+          method: "POST",
+          body: {
+            priceVndPerKwh: "6200",
+            expectedRevision: station.tariffRevision,
+          },
+        });
+        assert.equal(repriced.status, 201);
+        assert.equal(
+          (await customer("/sessions/" + sessionId)).body.priceVndPerKwh,
+          "6100",
+        );
+      } else assert.equal(metered.body.priceVndPerKwh, "6200");
       if (portId === "port-a-1") {
         control("restart", "operations");
         await until(
@@ -196,6 +240,10 @@ test(
       );
       const invoice = invoiceResult.body.invoice;
       assert.ok(BigInt(invoice.totalVnd) > 0n);
+      assert.equal(
+        invoice.priceVndPerKwh,
+        portId === "port-a-1" ? "6100" : "6200",
+      );
       const paymentKey = randomUUID();
       const paid = await customer(
         "/invoices/" + invoice.invoiceId + "/payment-attempts",
@@ -214,6 +262,16 @@ test(
         { method: "POST", body: {}, key: paymentKey },
       );
       assert.equal(replay.body.attemptId, paid.body.attemptId);
+      await until(
+        () => customer("/sessions/" + sessionId),
+        (r) => !!r.body.handoverAt,
+        "Missing physical handover",
+      );
+      const issues = await sql(
+        "SELECT x.code FROM incident_issue x JOIN incident i USING(incident_id) WHERE i.session_id=? AND x.status='OPEN'",
+        [sessionId],
+      );
+      assert.deepEqual(issues, []);
       const sale = await manager("/operator/sales/" + bookingId);
       assert.equal(sale.status, 200, JSON.stringify(sale));
       assert.equal(sale.body.invoice.status, "PAID");

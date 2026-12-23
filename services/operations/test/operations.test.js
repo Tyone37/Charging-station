@@ -30,11 +30,12 @@ test("actual availability excludes disconnected ports without changing configure
     start_minute: 0,
     end_minute: 1440,
   }));
+  let port;
   const pool = {
     execute: async (sql) => {
       if (sql.includes("opening_window")) return [windows];
-      if (sql.includes("port_hold") || sql.includes("booking_slot"))
-        return [[]];
+      if (sql.includes("port_hold") && sql.includes("booking_slot"))
+        return [[{ ...port, blocked: "0", held: "0", conflict: "0" }]];
       assert.fail(`Unexpected query: ${sql}`);
     },
   };
@@ -46,13 +47,14 @@ test("actual availability excludes disconnected ports without changing configure
     [iso(now - 120000), true],
     [iso(now), true],
   ]) {
+    port = {
+      port_id: "port-1",
+      service_status: "AVAILABLE",
+      last_signal_at: signal,
+    };
     const a = await ops.availability(
       pool,
-      {
-        port_id: "port-1",
-        service_status: "AVAILABLE",
-        last_signal_at: signal,
-      },
+      port,
       { station_id: "station-1", service_status: "AVAILABLE" },
       iso(now + 1800000),
       iso(now + 3600000),
@@ -87,6 +89,7 @@ test("session detail derives STOP capability from physical proof and actual comm
       execute: async (sql) => {
         if (sql.includes("FROM charging_session"))
           return [[{ ...session, ...patch }]];
+        if (sql.includes("FROM outbox")) return [[]];
         if (sql.includes("FROM port")) return [[{ last_signal_at: iso(now) }]];
         if (sql.includes("FROM device_command"))
           return [stopExists ? [{ command_id: "stop-1" }] : []];

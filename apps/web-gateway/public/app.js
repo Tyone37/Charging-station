@@ -74,6 +74,7 @@ const names = {
   FAILED: "Không thành công",
   READY: "Sẵn sàng",
   AVAILABLE: "Sẵn sàng",
+  FAULT: "Thiết bị báo lỗi",
   ONLINE: "Đang kết nối",
   OFFLINE: "Mất kết nối",
   OCCUPIED: "Đang có xe",
@@ -501,7 +502,6 @@ async function searchStations(more = false) {
     const params = searchParams($("#search-form"));
     if (state.showAllStations) {
       params.set("radiusKm", "20000");
-      params.delete("connectorType");
     }
     const times = searchTimes();
     params.set("startAt", times.startAt);
@@ -613,7 +613,7 @@ function formatOpeningHours(raw) {
 }
 function formatPowerKw(watts) {
   const n = Number(watts);
-  if (!Number.isFinite(n) || n <= 0) return "—";
+  if (watts == null || !Number.isFinite(n) || n < 0) return "—";
   return `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(n / 1000)} kW`;
 }
 async function viewStation(id) {
@@ -1189,6 +1189,7 @@ function invoiceStateText(value) {
     {
       NOT_ELIGIBLE: "Chưa đủ căn cứ lập phiếu",
       PENDING_CREATION: "Đang tạo phiếu",
+      REVIEW: "Lập phiếu cần kiểm tra. Vui lòng liên hệ quản lý trạm.",
       TEMP_UNAVAILABLE: "Thu phí tạm thời chưa sẵn sàng",
       AVAILABLE: "Đã có phiếu",
     }[value] || "Chưa có phiên sạc"
@@ -1221,6 +1222,10 @@ async function refreshSession() {
       h(
         "div",
         { class: "metrics" },
+        metric(
+          "Công suất thực",
+          session.powerW == null ? "—" : formatPowerKw(session.powerW),
+        ),
         metric("Điện năng đã đo", energy(session.energyWh)),
         metric("Thời lượng", duration),
         metric("Phí tạm tính", money(session.estimatedFeeVnd)),
@@ -1234,7 +1239,7 @@ async function refreshSession() {
     );
     if (session.pendingReason)
       content.append(inlineNotice(reasonText(session.pendingReason), true));
-    if (session.staleData || session.disconnected)
+    if (!session.finalizedAt && session.status !== "START_FAILED" && (session.staleData || session.disconnected))
       content.append(
         inlineNotice(
           session.disconnected
@@ -1270,7 +1275,7 @@ async function refreshSession() {
         ),
       );
     if (controls.notice) content.append(inlineNotice(controls.notice));
-    if (session.handoverAt)
+    if (session.handoverAt && session.finalizedAt && Date.parse(session.handoverAt) >= Date.parse(session.endedAt))
       content.append(
         h(
           "p",
@@ -1326,7 +1331,7 @@ async function renderInvoice(target, view, canPay = false, suppliedAttempts) {
     target.append(
       inlineNotice(
         invoiceStateText(view.invoiceState),
-        view.invoiceState === "TEMP_UNAVAILABLE",
+        ["TEMP_UNAVAILABLE", "REVIEW"].includes(view.invoiceState),
       ),
     );
     return;
@@ -1524,6 +1529,7 @@ async function loadOperator() {
       );
     }
     select.value = previous;
+    await loadSalesPorts();
     if (!target.children.length)
       empty(
         target,
@@ -1683,12 +1689,34 @@ async function loadSales(more = false) {
       state.salesCursor = null;
     }
     const params = searchParams($("#sales-filter"));
+    const scope = params.get("scope");
+    const invoices = scope === "invoice";
+    params.delete("scope");
+    if (scope === "review") params.set("review", "true");
     if (more && state.salesCursor) params.set("cursor", state.salesCursor);
-    const result = await api(`/operator/sales?${params}`);
-    if (!more) target.replaceChildren();
-    (result.items || []).forEach((booking) =>
-      target.append(bookingCard(booking, true)),
+    const result = await api(
+      `/operator/${invoices ? "invoices" : "sales"}?${params}`,
     );
+    if (!more) target.replaceChildren();
+    for (const item of result.items || []) {
+      target.append(
+        invoices
+          ? h(
+              "article",
+              { class: "booking-card" },
+              h(
+                "div",
+                { class: "card-top" },
+                h("strong", {}, money(item.totalVnd)),
+                badge(item.status),
+              ),
+              h("p", { class: "code" }, item.invoiceId),
+              h("p", {}, "Lập phiếu lúc " + time(item.createdAt)),
+              button("Xem giao dịch", () => viewSale(item.bookingId)),
+            )
+          : bookingCard(item, true),
+      );
+    }
     if (!target.children.length)
       empty(
         target,
@@ -1766,6 +1794,33 @@ async function viewSale(id) {
     );
     content.append(section);
     await renderInvoice(section, data, false, data.paymentAttempts);
+    if (s?.invoiceReview) {
+      section.append(
+        inlineNotice(
+          `Mã lỗi ${s.reviewCode} · Đã gửi ${s.deliveryAttempts} lần`,
+          true,
+        ),
+      );
+      if (data.canVerifyPayment)
+        section.append(
+          button("Gửi lại yêu cầu lập phiếu", () =>
+            managementUI(managementContext(content)).confirm(
+              "Gửi lại bản chốt phiên",
+              "Chỉ gửi sau khi đã kiểm tra nguyên nhân. Số đo và giá đã chốt được giữ nguyên.",
+              async (reason) => {
+                await api(
+                  `/operator/sessions/${encodeURIComponent(s.sessionId)}/retry-invoice`,
+                  {
+                    method: "POST",
+                    body: { reason, expectedAttempts: s.deliveryAttempts },
+                  },
+                );
+                await viewSale(id);
+              },
+            ),
+          ),
+        );
+    }
     if (data.canCancelBooking || (b.status === "CONFIRMED" && !s))
       content.append(
         button(
@@ -2088,7 +2143,15 @@ $("#locate").addEventListener("click", (event) =>
         if (r.ok) {
           const d = await r.json();
           if (Number.isFinite(d.lat) && Number.isFinite(d.lng)) {
-            await applyLoc(d.lat, d.lng, d.label || "");
+            if (
+              !window.confirm(
+                "Không lấy được GPS. Dùng vị trí ước lượng theo IP của máy chủ (" +
+                  (d.label || "chưa rõ địa chỉ") +
+                  ")?",
+              )
+            )
+              return false;
+            await applyLoc(d.lat, d.lng, "Ước lượng: " + (d.label || "theo IP"));
             return true;
           }
         }
@@ -2122,9 +2185,47 @@ $("#booking-filter").addEventListener("submit", (event) => {
   event.preventDefault();
   runButton(event.currentTarget.querySelector("button"), () => loadBookings());
 });
+const salesFields = $("#sales-filter").elements;
+salesFields.scope.addEventListener("change", () => {
+  const invoices = salesFields.scope.value === "invoice";
+  for (const name of ["invoiceStatus", "attemptStatus", "portId", "status"]) {
+    const field = salesFields[name];
+    field.disabled =
+      invoices !== ["invoiceStatus", "attemptStatus"].includes(name);
+    field.closest("label").hidden = field.disabled;
+  }
+  $("#more-sales").hidden = true;
+});
+async function loadSalesPorts() {
+  const id = salesFields.stationId.value;
+  const port = salesFields.portId;
+  port.replaceChildren(
+    h("option", { value: "" }, id ? "Tất cả cổng" : "Chọn trạm trước"),
+  );
+  if (!id) return;
+  try {
+    const station = await api(
+      "/operator/stations/" + encodeURIComponent(id) + "/config",
+    );
+    if (id !== salesFields.stationId.value) return;
+    for (const pillar of station.pillars)
+      for (const p of pillar.ports)
+        port.append(
+          h("option", { value: p.portId }, pillar.label + " / " + p.label),
+        );
+  } catch (error) {
+    showError(error);
+  }
+}
+salesFields.stationId.addEventListener("change", loadSalesPorts);
+$("#sales-filter").addEventListener("change", () => {
+  $("#more-sales").hidden = true;
+});
 $("#sales-filter").addEventListener("submit", (event) => {
   event.preventDefault();
-  runButton(event.currentTarget.querySelector("button"), () => loadSales());
+  runButton(event.currentTarget.querySelector("button.primary"), () =>
+    loadSales(),
+  );
 });
 $("#refresh-bookings").addEventListener("click", (event) =>
   runButton(event.currentTarget, () => loadBookings()),

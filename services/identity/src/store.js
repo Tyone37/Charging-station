@@ -179,6 +179,7 @@ export async function createStore(env = process.env) {
           [tokenHash],
         );
       },
+      ready: () => pool.query("SELECT 1"),
       close: () => pool.end(),
     };
   } catch (error) {

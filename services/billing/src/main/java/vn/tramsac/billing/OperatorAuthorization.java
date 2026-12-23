@@ -15,7 +15,7 @@ import org.springframework.stereotype.Component;
 class OperatorAuthorization {
   record Actor(String id, String role, String correlationId, boolean auditRead) {}
 
-  private final String key, url;
+  private final String key, url, registry;
   private final ObjectMapper json;
   private final HttpClient client =
       HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
@@ -23,7 +23,9 @@ class OperatorAuthorization {
   OperatorAuthorization(
       @Value("${internal.key}") String key,
       @Value("${operations.url:http://operations:3002}") String url,
+      @Value("${registry.url:}") String registry,
       ObjectMapper json) {
+    this.registry = registry.replaceAll("/$", "");
     this.key = key;
     this.url = url.replaceAll("/$", "");
     this.json = json;
@@ -76,27 +78,58 @@ class OperatorAuthorization {
     return ((List<?>) ids).stream().map(String.class::cast).distinct().sorted().toList();
   }
 
+  private List<String> targets() throws Exception {
+    if (registry.isBlank()) return List.of(url);
+    var lookup =
+        HttpRequest.newBuilder(
+                URI.create(registry + "/internal/v1/registry/services/operations/instances"))
+            .timeout(Duration.ofSeconds(2))
+            .header("X-Internal-Key", key)
+            .GET()
+            .build();
+    var result = client.send(lookup, HttpResponse.BodyHandlers.ofString());
+    if (result.statusCode() != 200) unavailable();
+    var addresses = new LinkedHashSet<String>();
+    for (var entry : json.readTree(result.body()).path("instances")) {
+      if (java.time.Instant.parse(entry.path("expiresAt").asText())
+          .isAfter(java.time.Instant.now())) addresses.add(entry.path("baseUrl").asText());
+    }
+    if (addresses.isEmpty()) unavailable();
+    return addresses.stream().limit(2).toList();
+  }
+
   private Map<String, Object> request(Actor actor, String path, Map<String, Object> body) {
     try {
-      var req =
-          HttpRequest.newBuilder(URI.create(url + path))
-              .timeout(Duration.ofSeconds(5))
-              .header("X-Internal-Key", key)
-              .header("X-Service-Name", "billing")
-              .header("X-Account-Id", actor.id())
-              .header("X-Role", actor.role())
-              .header("X-Correlation-Id", actor.correlationId())
-              .header("Content-Type", "application/json");
-      if (body == null) req.GET();
-      else req.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
-      var response = client.send(req.build(), HttpResponse.BodyHandlers.ofString());
-      if (response.statusCode() == 404) throw Api.absent();
-      if (response.statusCode() == 403) throw new Api.Error(403, "ACCESS_DENIED", "Không đủ quyền");
-      if (response.statusCode() != 200) {
-        unavailable();
+      // These authorization calls only read live grants. Never retry a denial.
+      for (String target : targets()) {
+        try {
+          var req =
+              HttpRequest.newBuilder(URI.create(target + path))
+                  .timeout(Duration.ofSeconds(2))
+                  .header("X-Internal-Key", key)
+                  .header("X-Service-Name", "billing")
+                  .header("X-Account-Id", actor.id())
+                  .header("X-Role", actor.role())
+                  .header("X-Correlation-Id", actor.correlationId())
+                  .header("Content-Type", "application/json");
+          if (body == null) req.GET();
+          else req.POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+          var response = client.send(req.build(), HttpResponse.BodyHandlers.ofString());
+          if (response.statusCode() >= 500) continue;
+          if (response.statusCode() == 404) throw Api.absent();
+          if (response.statusCode() == 403)
+            throw new Api.Error(403, "ACCESS_DENIED", "Không đủ quyền");
+          if (response.statusCode() != 200) {
+            unavailable();
+          }
+          return json.readValue(
+              response.body(), new com.fasterxml.jackson.core.type.TypeReference<>() {});
+        } catch (java.io.IOException unavailableTarget) {
+          // Try another registered Operations instance within the caller's timeout.
+        }
       }
-      return json.readValue(
-          response.body(), new com.fasterxml.jackson.core.type.TypeReference<>() {});
+      unavailable();
+      return Map.of();
     } catch (Api.Error e) {
       throw e;
     } catch (Exception e) {

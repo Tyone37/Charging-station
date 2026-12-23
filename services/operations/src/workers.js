@@ -1,3 +1,4 @@
+import { createDiscovery } from "../../../shared/discovery.mjs";
 import { randomUUID } from "node:crypto";
 import { rows, one, json, transaction } from "./db.js";
 import { iso, sqlTime, verifySource, stableHash, isOpen } from "./domain.js";
@@ -15,7 +16,12 @@ export class Workers {
       /\/$/,
       "",
     );
-    this.discovery = null;
+    this.discover = createDiscovery({
+      registryUrl: this.registry,
+      internalKey: env.INTERNAL_KEY,
+      fetchImpl,
+      now: ops.now,
+    });
     this.running = false;
     this.keys = {
       "charger-a": env.CHARGER_A_KEY,
@@ -37,9 +43,14 @@ export class Workers {
     });
   }
   async heartbeat() {
+    await this.pool.query("SELECT 1");
     const url = `${this.registry}/internal/v1/registry/services/operations/instances/${encodeURIComponent(this.instanceId)}`;
     const response = await this.request(url, {
       method: "PUT",
+      headers: {
+        "X-Internal-Key":
+          this.env.REGISTRY_OPERATIONS_KEY || this.env.INTERNAL_KEY,
+      },
       body: JSON.stringify({
         baseUrl: this.env.BASE_URL || "http://operations:3002",
       }),
@@ -47,30 +58,13 @@ export class Workers {
     if (!response.ok)
       throw new Error(`Registry heartbeat HTTP ${response.status}`);
   }
-  async billingUrl() {
-    if (this.discovery && this.discovery.until > this.ops.now())
-      return this.discovery.url;
-    const response = await this.request(
-      `${this.registry}/internal/v1/registry/services/billing/instances`,
-    );
-    if (!response.ok)
-      throw new Error(`Registry lookup HTTP ${response.status}`);
-    const data = await response.json(),
-      url = data.instances?.[0]?.baseUrl;
-    if (!url) throw new Error("No healthy billing instance");
-    this.discovery = {
-      url: url.replace(/\/$/, ""),
-      until: this.ops.now() + 10000,
-    };
-    return this.discovery.url;
-  }
-  async claim() {
+  async claim(kind = null) {
     return transaction(this.pool, async (c) => {
       const at = sqlTime(this.ops.now());
       const item = await one(
         c,
-        "SELECT * FROM outbox WHERE ((status IN ('PENDING','RETRY') AND next_attempt_at<=?) OR (status='LEASED' AND lease_until<=?)) ORDER BY next_attempt_at,outbox_id LIMIT 1 FOR UPDATE SKIP LOCKED",
-        [at, at],
+        `SELECT * FROM outbox WHERE ${kind ? "kind=? AND " : ""}((status IN ('PENDING','RETRY') AND next_attempt_at<=?) OR (status='LEASED' AND lease_until<=?)) ORDER BY ${kind === "COMMAND" ? "(payload->>'$.command.kind'='STOP') DESC," : ""}next_attempt_at,outbox_id LIMIT 1 FOR UPDATE SKIP LOCKED`,
+        kind ? [kind, at, at] : [at, at],
       );
       if (!item) return null;
       const token = randomUUID();
@@ -206,40 +200,33 @@ export class Workers {
     );
   }
   async deliverFinalized(item) {
-    try {
-      const base = await this.billingUrl();
-      const response = await this.request(
-        `${base}/internal/v1/invoices/by-session/${encodeURIComponent(item.aggregate_id)}`,
-        {
-          method: "PUT",
-          headers: {
-            "Idempotency-Key": item.payload.eventId,
-            "X-Correlation-Id": item.payload.correlationId,
-            "X-Event-Type": "SessionFinalized.v1",
-          },
-          body: JSON.stringify(item.payload),
+    const response = await this.discover(
+      "billing",
+      `/internal/v1/invoices/by-session/${encodeURIComponent(item.aggregate_id)}`,
+      {
+        method: "PUT",
+        headers: {
+          ...this.headers(),
+          "Idempotency-Key": item.payload.eventId,
+          "X-Correlation-Id": item.payload.correlationId,
+          "X-Event-Type": "SessionFinalized.v1",
         },
+        body: JSON.stringify(item.payload),
+      },
+      true,
+    );
+    if (response.ok) await this.complete(item, "DELIVERED");
+    else if ([400, 409, 422].includes(response.status)) {
+      await this.complete(item, "REVIEW", "BILLING_HTTP_" + response.status);
+      this.log(
+        new Error("Invoice requires review: " + item.aggregate_id),
+        "invoices",
       );
-      if (response.ok) await this.complete(item, "DELIVERED");
-      else if (
-        response.status === 409 ||
-        response.status === 400 ||
-        response.status === 422
-      )
-        await this.complete(
-          item,
-          "REVIEW",
-          `Billing snapshot HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`,
-        );
-      else throw new Error(`Billing HTTP ${response.status}`);
-    } catch (error) {
-      this.discovery = null;
-      throw error;
-    }
+    } else throw new Error("Billing HTTP " + response.status);
   }
-  async deliver() {
+  async deliver(kind) {
     for (let i = 0; i < 12; i++) {
-      const item = await this.claim();
+      const item = await this.claim(kind);
       if (!item) return;
       try {
         if (item.kind === "COMMAND") await this.deliverCommand(item);
@@ -257,8 +244,11 @@ export class Workers {
   async deadlines() {
     const sessions = await rows(
       this.pool,
-      "SELECT session_id FROM charging_session WHERE open_customer IS NOT NULL ORDER BY accepted_at LIMIT 200",
+      "SELECT session_id FROM charging_session WHERE open_customer IS NOT NULL AND session_id>? ORDER BY session_id LIMIT 200",
+      [this.sessionCursor || ""],
     );
+    this.sessionCursor =
+      sessions.length === 200 ? sessions.at(-1).session_id : "";
     for (const candidate of sessions)
       await transaction(this.pool, async (c) => {
         const { session: s } = await this.ops.lockSession(
@@ -325,9 +315,11 @@ export class Workers {
       });
     const bookings = await rows(
       this.pool,
-      "SELECT booking_id FROM booking WHERE status='CONFIRMED' AND end_at<=? ORDER BY end_at LIMIT 200",
-      [sqlTime(this.ops.now())],
+      "SELECT booking_id FROM booking WHERE status='CONFIRMED' AND end_at<=? AND booking_id>? ORDER BY booking_id LIMIT 200",
+      [sqlTime(this.ops.now()), this.bookingCursor || ""],
     );
+    this.bookingCursor =
+      bookings.length === 200 ? bookings.at(-1).booking_id : "";
     for (const candidate of bookings)
       await transaction(this.pool, async (c) => {
         const { booking: b } = await this.ops.lockBooking(
@@ -362,45 +354,47 @@ export class Workers {
     );
   }
   start() {
+    if (this.running) return;
     this.running = true;
-    const loop = async () => {
-      if (!this.running) return;
-      try {
-        await this.deadlines();
-        if (this.ops.management) {
-          await this.ops.management.sweep();
-          await this.ops.management.drain();
+    this.timers = new Map();
+    const schedule = (name, run, interval = 500) => {
+      const tick = async () => {
+        if (!this.running) return;
+        try {
+          await run();
+        } catch (error) {
+          this.log(error, name);
         }
-        await this.deliver();
-      } catch (error) {
-        this.log(error, "delivery");
-      }
-      if (this.running) this.timer = setTimeout(loop, 500);
+        if (this.running) this.timers.set(name, setTimeout(tick, interval));
+      };
+      void tick();
     };
-    const register = async () => {
-      if (!this.running) return;
-      try {
-        await this.heartbeat();
-      } catch (error) {
-        this.log(error, "registry");
-      }
-      if (this.running)
-        this.registryTimer = setTimeout(
-          register,
-          Number(this.env.REGISTRY_HEARTBEAT_MS || 10000),
-        );
-    };
-    this.loopPromise = loop();
-    this.registerPromise = register();
+    schedule("deadlines", () => this.deadlines());
+    if (this.ops.management) {
+      schedule("incidents", () => this.ops.management.sweep(), 1000);
+      schedule("maintenance", () => this.ops.management.drain(), 1000);
+    }
+    schedule("commands", () => this.deliver("COMMAND"));
+    schedule("invoices", () => this.deliver("SessionFinalized.v1"));
+    schedule(
+      "registry",
+      () => this.heartbeat(),
+      Number(this.env.REGISTRY_HEARTBEAT_MS || 10000),
+    );
   }
   async stop() {
     this.running = false;
-    clearTimeout(this.timer);
-    clearTimeout(this.registryTimer);
+    for (const timer of this.timers?.values() || []) clearTimeout(timer);
     try {
       await this.request(
         `${this.registry}/internal/v1/registry/services/operations/instances/${encodeURIComponent(this.instanceId)}`,
-        { method: "DELETE" },
+        {
+          method: "DELETE",
+          headers: {
+            "X-Internal-Key":
+              this.env.REGISTRY_OPERATIONS_KEY || this.env.INTERNAL_KEY,
+          },
+        },
       );
     } catch {
       /* TTL removes unavailable process. */

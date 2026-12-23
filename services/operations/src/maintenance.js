@@ -534,8 +534,10 @@ export const MaintenanceMethods = {
   async drain() {
     const jobs = await rows(
       this.pool,
-      "SELECT * FROM maintenance_job WHERE state='DRAINING' ORDER BY created_at,job_id LIMIT 50",
+      "SELECT * FROM maintenance_job WHERE state='DRAINING' AND job_id>? ORDER BY job_id LIMIT 50",
+      [this.drainCursor || ""],
     );
+    this.drainCursor = jobs.length === 50 ? jobs.at(-1).job_id : "";
     for (const j of jobs)
       await transaction(this.pool, async (c) => {
         await this.ops.station(c, j.station_id);

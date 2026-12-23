@@ -133,3 +133,35 @@ test("payment duplicate produces one reference across restart and rejects change
   );
   assert.throws(() => sim.charge("attempt-2", input), /ALREADY_PAID/);
 });
+
+test("idle ticks skip writes and compaction preserves failed and session evidence", () => {
+  const { sim, file } = fixture();
+  const saved = sim.save.bind(sim);
+  let writes = 0;
+  sim.save = () => {
+    writes++;
+    saved();
+  };
+  sim.tick();
+  assert.equal(writes, 0);
+  for (const type of [
+    "HEARTBEAT",
+    "HEARTBEAT",
+    "METER",
+    "HEARTBEAT",
+    "HEARTBEAT",
+  ])
+    sim.event({ sequence: 0 }, type);
+  for (const e of sim.state.events.slice(0, 4)) e.delivered = true;
+  sim.state.events[1].rejectedStatus = 409;
+  sim.tick();
+  sim.tick();
+  assert.equal(writes, 1);
+  const restored = new Simulator({ source: "charger-a", file });
+  assert.deepEqual(
+    restored.state.events.map((e) => e.body.eventType),
+    ["HEARTBEAT", "METER", "HEARTBEAT", "HEARTBEAT"],
+  );
+  assert.equal(restored.state.events[0].rejectedStatus, 409);
+  assert.equal(restored.state.events[3].delivered, false);
+});

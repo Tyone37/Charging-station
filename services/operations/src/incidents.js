@@ -1045,7 +1045,10 @@ export const IncidentMethods = {
           );
         if (
           s.finalized_at &&
-          !s.handover_at &&
+          (!s.handover_at ||
+            new Date(s.handover_at) < new Date(s.stopped_at)) &&
+          this.ops.now() - new Date(s.finalized_at).getTime() >=
+            this.handoverWait &&
           (await one(c, "SELECT 1 FROM port_hold WHERE session_id=?", [
             s.session_id,
           ]))

@@ -4,6 +4,7 @@ import { beginChange } from "./maintenance.js";
 const service = (value) =>
   ({
     AVAILABLE: "Đang phục vụ",
+    FAULT: "Thiết bị báo lỗi",
     OUT_OF_SERVICE: "Ngừng phục vụ",
     MAINTENANCE: "Đang bảo trì",
     DRAINING: "Đang xử lý phiên hiện có",
@@ -12,6 +13,7 @@ const service = (value) =>
 const statusTone = (value) =>
   ({
     AVAILABLE: "is-ok",
+    FAULT: "is-warn",
     MAINTENANCE: "is-warn",
     DRAINING: "is-warn",
     OUT_OF_SERVICE: "is-off",
@@ -551,6 +553,7 @@ export async function stations(context) {
             [
               ["Type2", "Type 2"],
               ["CCS2", "CCS2"],
+              ["CHADEMO", "CHAdeMO"],
             ],
             "Type2",
           ),

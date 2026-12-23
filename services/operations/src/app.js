@@ -325,6 +325,15 @@ export function createApp(
       r.correlationId,
     ),
   );
+  write("/api/v1/operator/sessions/:id/retry-invoice", (r) =>
+    ops.retryInvoice(
+      r.actor,
+      r.params.id,
+      r.get("Idempotency-Key"),
+      r.body,
+      r.correlationId,
+    ),
+  );
   get("/api/v1/operator/sales", (r) => ops.sales(r.actor, r.query));
   get("/api/v1/operator/sales/:id", (r) =>
     ops.saleDetail(r.actor, r.params.id),

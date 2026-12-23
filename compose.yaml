@@ -2,9 +2,7 @@ name: charging-station
 x-common: &common
   INTERNAL_KEY: ${INTERNAL_KEY:?Copy .env.example to .env}
   REGISTRY_URL: http://registry:8082
-  CHARGER_A_KEY: ${CHARGER_A_KEY:?Missing CHARGER_A_KEY}
-  CHARGER_B_KEY: ${CHARGER_B_KEY:?Missing CHARGER_B_KEY}
-  PAYMENT_KEY: ${PAYMENT_KEY:?Missing PAYMENT_KEY}
+
 x-node-health: &node-health
   interval: 5s
   timeout: 4s
@@ -12,6 +10,7 @@ x-node-health: &node-health
   start_period: 10s
 services:
   mysql:
+    restart: unless-stopped
     image: mysql:8.4
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Copy .env.example to .env}
@@ -31,17 +30,23 @@ services:
       retries: 30
 
   registry:
+    restart: unless-stopped
     build: ./services/registry
     environment:
       <<: *common
       PORT: 8082
+      REGISTRY_IDENTITY_KEY: ${REGISTRY_IDENTITY_KEY:-local-identity-registration}
+      REGISTRY_OPERATIONS_KEY: ${REGISTRY_OPERATIONS_KEY:-local-operations-registration}
+      REGISTRY_BILLING_KEY: ${REGISTRY_BILLING_KEY:-local-billing-registration}
 
   identity:
+    restart: unless-stopped
     build: ./services/identity
     environment:
       <<: *common
       PORT: 3001
-      BASE_URL: http://identity:3001
+      ADVERTISE_CONTAINER_IP: "true"
+      REGISTRY_IDENTITY_KEY: ${REGISTRY_IDENTITY_KEY:-local-identity-registration}
       DB_HOST: mysql
       DB_PORT: 3306
       DB_NAME: identity
@@ -68,11 +73,18 @@ services:
         ]
 
   operations:
-    build: ./services/operations
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: services/operations/Dockerfile
     environment:
       <<: *common
       PORT: 3002
-      BASE_URL: http://operations:3002
+      ADVERTISE_CONTAINER_IP: "true"
+      REGISTRY_OPERATIONS_KEY: ${REGISTRY_OPERATIONS_KEY:-local-operations-registration}
+      CHARGER_A_KEY: ${CHARGER_A_KEY:?Missing CHARGER_A_KEY}
+      CHARGER_B_KEY: ${CHARGER_B_KEY:?Missing CHARGER_B_KEY}
+      HANDOVER_WAIT_MS: ${HANDOVER_WAIT_MS:-10000}
       DB_HOST: mysql
       DB_PORT: 3306
       DB_NAME: operations
@@ -94,11 +106,14 @@ services:
         ]
 
   billing:
+    restart: unless-stopped
     build: ./services/billing
     environment:
       <<: *common
       PORT: 8081
-      BASE_URL: http://billing:8081
+      ADVERTISE_CONTAINER_IP: "true"
+      REGISTRY_BILLING_KEY: ${REGISTRY_BILLING_KEY:-local-billing-registration}
+      PAYMENT_KEY: ${PAYMENT_KEY:?Missing PAYMENT_KEY}
       DB_HOST: mysql
       DB_PORT: 3306
       DB_NAME: billing
@@ -110,7 +125,10 @@ services:
       registry: { condition: service_started }
 
   gateway:
-    build: ./apps/web-gateway
+    restart: unless-stopped
+    build:
+      context: .
+      dockerfile: apps/web-gateway/Dockerfile
     environment:
       <<: *common
       PORT: 3000
@@ -132,6 +150,7 @@ services:
         ]
 
   chargers-a:
+    restart: unless-stopped
     build: ./simulators
     environment:
       <<: *common
@@ -143,6 +162,7 @@ services:
     volumes:
       - charger-a-data:/data
   chargers-b:
+    restart: unless-stopped
     build: ./simulators
     environment:
       <<: *common
@@ -154,6 +174,7 @@ services:
     volumes:
       - charger-b-data:/data
   payment:
+    restart: unless-stopped
     build: ./simulators
     environment:
       <<: *common

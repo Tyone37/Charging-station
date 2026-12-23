@@ -43,9 +43,19 @@ export class Simulator {
   }
 
   save() {
+    // Keep the last acknowledged heartbeat per port, plus all pending, rejected and session evidence.
+    const latest = new Map();
+    const acknowledged = (e) =>
+      e.delivered && !e.rejectedStatus && e.body.eventType === "HEARTBEAT";
+    for (const e of this.state.events)
+      if (acknowledged(e)) latest.set(e.body.portId, e);
+    this.state.events = this.state.events.filter(
+      (e) => !acknowledged(e) || latest.get(e.body.portId) === e,
+    );
     mkdirSync(dirname(this.file), { recursive: true });
     writeFileSync(this.file + ".tmp", JSON.stringify(this.state));
     renameSync(this.file + ".tmp", this.file);
+    this.dirty = false;
   }
 
   event(session, eventType, fields = {}) {
@@ -60,6 +70,7 @@ export class Simulator {
       ...fields,
     };
     this.state.events.push({ body, delivered: false });
+    this.dirty = true;
     return body;
   }
 
@@ -205,7 +216,7 @@ export class Simulator {
         session.handedOver = true;
       }
     }
-    this.save();
+    if (this.dirty) this.save();
   }
 
   charge(id, input) {

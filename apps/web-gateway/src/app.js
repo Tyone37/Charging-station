@@ -46,7 +46,7 @@ const operationsRoutes = [
     "POST",
     /^\/operator\/incidents\/[^/]+\/(?:assign|evidence|source-refresh|resolve)$/,
   ],
-  ["POST", /^\/operator\/sessions\/[^/]+\/stop$/],
+  ["POST", /^\/operator\/sessions\/[^/]+\/(?:stop|retry-invoice)$/],
 ];
 const identityRoutes = [
   ["GET", /^\/admin\/accounts$/],
@@ -54,6 +54,7 @@ const identityRoutes = [
   ["POST", /^\/admin\/accounts\/[^/]+\/(?:access|lock|unlock)$/],
 ];
 const billingRoutes = [
+  ["GET", /^\/operator\/invoices$/],
   ["GET", /^\/operator\/collections\/summary$/],
   [
     "POST",
@@ -282,6 +283,7 @@ export function createApp({
       session &&
       session.finalizedAt &&
       ["COMPLETED", "INTERRUPTED"].includes(session.status);
+    if (session?.invoiceReview) return { invoiceState: "REVIEW" };
     if (!eligible) return { invoiceState: "NOT_ELIGIBLE" };
     const query = new URLSearchParams({
       bookingId: session.bookingId,
@@ -313,7 +315,11 @@ export function createApp({
     );
     if (result.status !== 200) return reply(req, res, result);
     const { sessionStatus, finalizedAt, ...booking } = result.body;
-    const view = await invoiceFor(req, { ...booking, status: sessionStatus, finalizedAt });
+    const view = await invoiceFor(req, {
+      ...booking,
+      status: sessionStatus,
+      finalizedAt,
+    });
     if (view.failure) return reply(req, res, view.failure);
     res.json({ ...booking, invoiceState: view.invoiceState });
   });
@@ -370,7 +376,11 @@ export function createApp({
     reply(req, res, result);
   });
   const fallbackPlaces = [
-    { label: "29 Trần Văn Ơn, Quy Nhơn Nam, Gia Lai", lat: 13.7559, lng: 109.2155 },
+    {
+      label: "29 Trần Văn Ơn, Quy Nhơn Nam, Gia Lai",
+      lat: 13.7559,
+      lng: 109.2155,
+    },
     { label: "Quy Nhơn Nam, Gia Lai", lat: 13.7563, lng: 109.2152 },
     { label: "Nguyễn Huệ, Quận 1, TP.HCM", lat: 10.7745, lng: 106.7035 },
     { label: "Trung tâm Quận 1, TP.HCM", lat: 10.7769, lng: 106.7009 },
@@ -378,7 +388,11 @@ export function createApp({
     { label: "TP. Thủ Đức, TP.HCM", lat: 10.8491, lng: 106.7537 },
     { label: "Quận Bình Thạnh, TP.HCM", lat: 10.8106, lng: 106.7091 },
     { label: "Quận 7, TP.HCM", lat: 10.734, lng: 106.7218 },
-    { label: "Sân bay Tân Sơn Nhất, Tân Bình, TP.HCM", lat: 10.8185, lng: 106.6588 },
+    {
+      label: "Sân bay Tân Sơn Nhất, Tân Bình, TP.HCM",
+      lat: 10.8185,
+      lng: 106.6588,
+    },
     { label: "TP. Quy Nhơn, Bình Định", lat: 13.7829, lng: 109.2197 },
     { label: "TP. Nha Trang, Khánh Hòa", lat: 12.2388, lng: 109.1967 },
     { label: "Quận Hải Châu, Đà Nẵng", lat: 16.0678, lng: 108.2208 },
@@ -432,7 +446,9 @@ export function createApp({
       }
     } catch {}
     const needle = foldVi(q);
-    const matched = fallbackPlaces.filter((p) => foldVi(p.label).includes(needle));
+    const matched = fallbackPlaces.filter((p) =>
+      foldVi(p.label).includes(needle),
+    );
     return res.json({ items: matched.slice(0, 5) });
   });
   app.get("/reverse-geocode", async (req, res) => {
@@ -485,10 +501,17 @@ export function createApp({
       });
       if (r.ok) {
         const d = await r.json();
-        if (d.success !== false && Number.isFinite(Number(d.latitude)) && Number.isFinite(Number(d.longitude))) {
+        if (
+          d.success !== false &&
+          Number.isFinite(Number(d.latitude)) &&
+          Number.isFinite(Number(d.longitude))
+        ) {
           const lat = Number(d.latitude);
           const lng = Number(d.longitude);
-          const parts = [d.city, d.region && d.region !== d.city ? d.region : ""].filter(Boolean);
+          const parts = [
+            d.city,
+            d.region && d.region !== d.city ? d.region : "",
+          ].filter(Boolean);
           return res.json({
             lat,
             lng,

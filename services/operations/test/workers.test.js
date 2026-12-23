@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { MaintenanceMethods } from "../src/maintenance.js";
 import { Workers } from "../src/workers.js";
 
 const at = Date.parse("2026-12-01T00:00:00Z");
@@ -183,7 +184,6 @@ test("billing discovery invalidates on failure and retry preserves the exact com
     () => f.worker.deliverFinalized(snapshot),
     /Lost response/,
   );
-  assert.equal(f.worker.discovery, null);
   await f.worker.deliverFinalized(snapshot);
   assert.equal(lookups.length, 2);
   assert.equal(snapshots[0], snapshots[1]);
@@ -220,4 +220,129 @@ test("a missing source proof is accepted only from an authenticated signed respo
   await assert.rejects(
     unsigned.worker.chargerRequest("charger-a", "missing", "GET"),
   );
+});
+
+test("bounded scans reach session and booking 201 and draining job 51, then wrap", async () => {
+  const seen = { session: [], booking: [], job: [] };
+  const id = (i) => String(i).padStart(3, "0");
+  const c = {
+    async query() {},
+    async beginTransaction() {},
+    async commit() {},
+    async rollback() {},
+    release() {},
+    async execute(sql, [job]) {
+      assert.match(sql, /maintenance_job WHERE job_id=\? FOR UPDATE/);
+      seen.job.push(job);
+      return [[{ job_id: job, state: "DRAINING" }]];
+    },
+  };
+  const pool = {
+    getConnection: async () => c,
+    async execute(sql, args) {
+      const type = sql.includes("maintenance_job")
+        ? "job"
+        : sql.includes("charging_session")
+          ? "session"
+          : "booking";
+      const n = type === "job" ? 50 : 200;
+      assert.ok(
+        sql.includes(type + "_id>? ORDER BY " + type + "_id LIMIT " + n),
+      );
+      return [
+        Array.from({ length: n + 1 }, (_, i) => ({ [type + "_id"]: id(i + 1) }))
+          .filter((row) => row[type + "_id"] > args.at(-1))
+          .slice(0, n),
+      ];
+    },
+  };
+  const ops = {
+    pool,
+    now: () => at,
+    async station() {},
+    async lockSession(c, id) {
+      seen.session.push(id);
+      return { session: { status: "COMPLETED" } };
+    },
+    async lockBooking(c, id) {
+      seen.booking.push(id);
+      return { booking: { status: "IN_USE" } };
+    },
+  };
+  const worker = new Workers(ops, {}, { env });
+  const management = {
+    ops,
+    pool,
+    async target() {},
+    async impact() {
+      return { sessions: [{}] };
+    },
+  };
+  for (let i = 0; i < 3; i++) {
+    await worker.deadlines();
+    await MaintenanceMethods.drain.call(management);
+  }
+  for (const [type, ids] of Object.entries(seen)) {
+    const n = type === "job" ? 50 : 200;
+    assert.deepEqual(ids.slice(n - 1, n + 2), [id(n), id(n + 1), "001"]);
+  }
+});
+
+test("an unresolved invoice request does not delay the next command or deadline check", async () => {
+  const { worker } = fixture(async () => Response.json({}));
+  let release;
+  const stalled = new Promise((resolve) => {
+    release = resolve;
+  });
+  let commands = 0,
+    scans = 0;
+  worker.heartbeat = async () => {};
+  worker.deadlines = async () => {
+    scans++;
+  };
+  worker.deliver = async (kind) => {
+    if (kind === "COMMAND") commands++;
+    else await stalled;
+  };
+  worker.start();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    assert.ok(commands >= 2 && scans >= 2);
+  } finally {
+    await worker.stop();
+    release();
+  }
+});
+
+test("Billing 503 switches instance with identical event headers and snapshot, 422 requires review", async () => {
+  for (const status of [503, 422]) {
+    const calls = [];
+    const { worker, writes } = fixture(async (url, opts) => {
+      if (url.includes("/registry/"))
+        return Response.json({
+          instances: [{ baseUrl: "http://a" }, { baseUrl: "http://b" }],
+        });
+      calls.push({
+        url,
+        key: opts.headers["Idempotency-Key"],
+        body: opts.body,
+      });
+      return Response.json({}, { status: calls.length === 1 ? status : 200 });
+    });
+    const payload = { eventId: "event-1", sessionId: "s" };
+    await worker.deliverFinalized({ ...item, aggregate_id: "s", payload });
+    const hosts = status === 503 ? ["a", "b"] : ["a"];
+    assert.deepEqual(
+      calls,
+      hosts.map((host) => ({
+        url: "http://" + host + "/internal/v1/invoices/by-session/s",
+        key: payload.eventId,
+        body: JSON.stringify(payload),
+      })),
+    );
+    assert.equal(
+      writes.at(-1).args[0],
+      status === 503 ? "DELIVERED" : "REVIEW",
+    );
+  }
 });

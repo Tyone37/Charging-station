@@ -28,17 +28,18 @@ export function createApp({ store, internalKey, sessionTtlMs = 86400000 }) {
     next();
   });
   app.use(express.json({ limit: "8kb" }));
-  app.get("/health", (_req, res) => res.json({ status: "UP" }));
+  app.get("/health", async (_req, res) => {
+    await store.ready();
+    res.json({ status: "UP" });
+  });
   app.use((req, res, next) =>
     equalSecret(req.get("X-Internal-Key"), internalKey)
       ? next()
-      : res
-          .status(403)
-          .json({
-            code: "ACCESS_DENIED",
-            message: "Không có quyền truy cập.",
-            correlationId: req.correlationId,
-          }),
+      : res.status(403).json({
+          code: "ACCESS_DENIED",
+          message: "Không có quyền truy cập.",
+          correlationId: req.correlationId,
+        }),
   );
   // Gateway owns browser Origin/CSRF verification. Identity accepts only the
   // authenticated internal caller and independently reloads account authority.
@@ -185,24 +186,20 @@ export function createApp({ store, internalKey, sessionTtlMs = 86400000 }) {
     res.status(204).end();
   });
   app.use((req, res) =>
-    res
-      .status(404)
-      .json({
-        code: "NOT_FOUND",
-        message: "Không tìm thấy tài nguyên.",
-        correlationId: req.correlationId,
-      }),
+    res.status(404).json({
+      code: "NOT_FOUND",
+      message: "Không tìm thấy tài nguyên.",
+      correlationId: req.correlationId,
+    }),
   );
   app.use((err, req, res, _next) => {
     if (err instanceof ApiError)
-      return res
-        .status(err.status)
-        .json({
-          code: err.code,
-          message: err.message,
-          correlationId: req.correlationId,
-          ...(err.details ? { details: err.details } : {}),
-        });
+      return res.status(err.status).json({
+        code: err.code,
+        message: err.message,
+        correlationId: req.correlationId,
+        ...(err.details ? { details: err.details } : {}),
+      });
     if (err.type === "entity.parse.failed" || err.type === "entity.too.large")
       return res.status(400).json({
         code: "VALIDATION_ERROR",
