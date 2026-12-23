@@ -117,6 +117,21 @@ export async function stations(context) {
 
   function create() {
     stopPoll();
+    const priceField = u.field("Giá ban đầu (VND/kWh)", "price", "3.500", {
+      type: "text",
+      inputmode: "numeric",
+      maxlength: 17,
+      placeholder: "VD: 3.500",
+    });
+    const priceInput = priceField.querySelector("input");
+    priceInput.addEventListener("input", () => {
+      const digits = priceInput.value
+        .replace(/\D/g, "")
+        .replace(/^0+(?=\d)/, "");
+      priceInput.value = digits
+        ? digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".")
+        : "";
+    });
     u.dialog(
       "Thêm trạm sạc",
       u.note(
@@ -126,11 +141,7 @@ export async function stations(context) {
         [
           u.field("Mã trạm", "code", "", { maxlength: 80 }),
           ...metadataFields(),
-          u.field("Giá ban đầu (VND/kWh)", "price", "3500", {
-            type: "number",
-            min: 1,
-            step: 1,
-          }),
+          priceField,
           ...openingFields(u),
           u.reason(),
         ],
@@ -140,7 +151,9 @@ export async function stations(context) {
             code: u.value(f, "code"),
             ...metadata(f),
             openingWindows: openingBody(u, f),
-            initialTariff: { priceVndPerKwh: u.value(f, "price") },
+            initialTariff: {
+              priceVndPerKwh: u.value(f, "price").replace(/\D/g, ""),
+            },
             reason: u.value(f, "reason"),
           });
           await refresh();
