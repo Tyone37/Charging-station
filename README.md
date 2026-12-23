@@ -22,8 +22,6 @@ Mở **http://localhost:3000**. Lần build đầu tải thư viện Node/Java v
 
 Quản trị viên được tạo lần đầu từ `ADMIN_IDENTIFIER`, `ADMIN_PASSWORD`, `ADMIN_AUDIT_READ` trong `.env`. Đổi cấu hình sau đó không ghi đè tài khoản đã có. Với checkout cũ, bổ sung các biến ADMIN và `RECEIPT_HMAC_KEY`/`RECEIPT_HMAC_KEY_ID` từ mẫu mới; giữ khóa receipt cũ khi còn biên nhận cần đọc. Không ghi mật khẩu hoặc khóa triển khai thật vào Git.
 
-P2 bổ sung đăng ký khách hàng, quản trị tài khoản/quyền, cấu hình trạm–trụ–cổng, bảo trì/hủy lịch, xử lý sự cố có chứng cứ, tổng đã thu và đối soát thanh toán. Xem [hướng dẫn P2](docs/p2.md) và [kiểm chứng triển khai](docs/p2-verification.md). Nhánh này dùng để review P2 trước khi ghép vào `develop`.
-
 ## Thử luồng giao dịch
 
 1. Khách tìm trạm bằng tọa độ mẫu hoặc nhập vị trí, loại cổng và khoảng giờ. Chọn lịch tương lai theo mốc 00/30, từ 30 đến 120 phút và trong 168 giờ tới.
