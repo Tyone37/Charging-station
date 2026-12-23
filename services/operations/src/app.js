@@ -313,6 +313,9 @@ export function createApp(
     ),
   );
   get("/api/v1/operator/stations", (r) => ops.operatorStations(r.actor));
+  get("/api/v1/operator/stations/:id/tariffs", (r) =>
+    ops.tariffHistory(r.actor, r.params.id),
+  );
   write("/api/v1/operator/stations/:id/tariffs", (r) =>
     ops.tariff(
       r.actor,

@@ -74,12 +74,9 @@ export async function stations(context) {
         );
         const heading = card.querySelector(".p2-record-heading");
         if (heading && station.serviceStatus) {
-          heading.append(
-            pill(
-              service(station.serviceStatus),
-              statusTone(station.serviceStatus),
-            ),
-          );
+          const stTone = statusTone(station.serviceStatus);
+          card.classList.add(stTone.replace(/^is-/, "tone-"));
+          heading.append(pill(service(station.serviceStatus), stTone));
         }
         records.append(card);
       }
@@ -372,6 +369,7 @@ export async function stations(context) {
             ),
           );
           const portHeading = portCard.querySelector(".p2-record-heading");
+          portCard.classList.add(effectivePortTone.replace(/^is-/, "tone-"));
           if (portHeading)
             portHeading.append(pill(effectivePortLabel, effectivePortTone));
           ports.append(portCard);
@@ -431,6 +429,7 @@ export async function stations(context) {
           ports,
         );
         const pillarHeading = pillarCard.querySelector(".p2-record-heading");
+        pillarCard.classList.add(pillarTone.replace(/^is-/, "tone-"));
         if (pillarHeading) pillarHeading.append(pill(pillarLabel, pillarTone));
         pillarNodes.push(pillarCard);
       }

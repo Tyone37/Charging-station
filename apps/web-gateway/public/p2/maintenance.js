@@ -217,11 +217,13 @@ export async function maintenance(context) {
           : null,
       );
       const heading = card.querySelector(".p2-record-heading");
+      const tone = stateTone(job.state);
+      card.classList.add(tone.replace(/^is-/, "tone-"));
       if (heading) {
         heading.append(
           h(
             "span",
-            { class: `p2-status-pill ${stateTone(job.state)}` },
+            { class: `p2-status-pill ${tone}` },
             stateLabel(job.state),
           ),
         );

@@ -1505,10 +1505,19 @@ async function loadOperator() {
                 h("small", {}, " / kWh"),
               ),
             ),
-            button(
-              "Cập nhật đơn giá",
-              () => editTariff(station),
-              "primary small",
+            h(
+              "div",
+              { class: "p2-actions", style: "margin-bottom:0" },
+              button(
+                [icon("clock"), "Xem lịch sử thay đổi giá"],
+                () => showTariffHistory(station),
+                "secondary small",
+              ),
+              button(
+                [icon("receipt"), "Cập nhật đơn giá"],
+                () => editTariff(station),
+                "primary small",
+              ),
             ),
           ),
         ),
@@ -1525,6 +1534,75 @@ async function loadOperator() {
   } catch (error) {
     empty(target, "Chưa thể tải trạm quản lý", errorMessage(error), "warning");
     showError(error);
+  }
+}
+async function showTariffHistory(station) {
+  openDialog(`Lịch sử thay đổi giá — ${station.name}`);
+  const box = $("#dialog-content");
+  loading(box, "Đang tải lịch sử thay đổi giá…");
+  const statusMap = {
+    ACTIVE: ["Đang áp dụng", "is-ok"],
+    SCHEDULED: ["Sắp áp dụng", "is-warn"],
+    PAST: ["Giá cũ", "is-off"],
+  };
+  try {
+    const data = await api(
+      `/operator/stations/${encodeURIComponent(station.stationId)}/tariffs`,
+    );
+    const items = data.items || [];
+    const listEl = h("div", { class: "p2-list" });
+    for (const item of items) {
+      const [labelText, tone] = statusMap[item.status] || [
+        item.status,
+        "is-muted",
+      ];
+      const cardTone = tone.replace(/^is-/, "tone-");
+      listEl.append(
+        h(
+          "article",
+          { class: `p2-record ${cardTone}` },
+          h(
+            "div",
+            { class: "p2-record-heading" },
+            h(
+              "div",
+              {},
+              h("h3", {}, `${money(item.priceVndPerKwh)} / kWh`),
+              h("p", { class: "muted" }, `Hiệu lực từ ${time(item.effectiveAt)}`),
+            ),
+            h("span", { class: `p2-status-pill ${tone}` }, labelText),
+          ),
+          h(
+            "p",
+            { class: "muted", style: "margin:0;font-size:.82rem" },
+            `Người cập nhật: ${item.changedBy || "Hệ thống"} · Mã phiên bản: ${item.tariffVersion.slice(0, 8)}`,
+          ),
+        ),
+      );
+    }
+    if (!items.length) {
+      listEl.append(h("p", { class: "info-box" }, "Chưa có lịch sử đơn giá."));
+    }
+    box.replaceChildren(
+      h(
+        "div",
+        { class: "p2-actions" },
+        button(
+          [icon("receipt"), "Cập nhật đơn giá"],
+          () => editTariff(station),
+          "primary small",
+        ),
+        button(
+          [icon("refresh"), "Làm mới"],
+          () => showTariffHistory(station),
+          "secondary small",
+        ),
+      ),
+      listEl,
+    );
+  } catch (error) {
+    box.replaceChildren();
+    showError(error, box);
   }
 }
 function editTariff(station) {

@@ -1450,6 +1450,48 @@ dialog[open] {
 }
 .p2-record .p2-record::before { display: none }
 .p2-record .p2-record:hover { transform: none }
+.p2-record.tone-ok {
+  background:
+    linear-gradient(100deg, color-mix(in srgb, #10d9a3 32%, var(--surface)) 0%, color-mix(in srgb, #14b8a6 14%, var(--surface)) 44%, color-mix(in srgb, #10d9a3 3%, var(--surface)) 86%),
+    var(--surface)!important;
+  border-color: color-mix(in srgb, #10d9a3 52%, var(--line))!important;
+  box-shadow: 0 8px 24px rgba(16, 217, 163, .13);
+}
+.p2-record.tone-ok::before {
+  background: linear-gradient(180deg, #10e8b6, #008f80)!important;
+  box-shadow: 0 0 10px rgba(16, 232, 182, .38);
+}
+.p2-record.tone-warn {
+  background:
+    linear-gradient(100deg, color-mix(in srgb, #f59e0b 32%, var(--surface)) 0%, color-mix(in srgb, #fbbf24 14%, var(--surface)) 44%, color-mix(in srgb, #f59e0b 3%, var(--surface)) 86%),
+    var(--surface)!important;
+  border-color: color-mix(in srgb, #f59e0b 52%, var(--line))!important;
+  box-shadow: 0 8px 24px rgba(245, 158, 11, .14);
+}
+.p2-record.tone-warn::before {
+  background: linear-gradient(180deg, #fbbf24, #d97706)!important;
+  box-shadow: 0 0 10px rgba(245, 158, 11, .42);
+}
+.p2-record.tone-off {
+  background:
+    linear-gradient(100deg, color-mix(in srgb, #f43f5e 30%, var(--surface)) 0%, color-mix(in srgb, #fb7185 14%, var(--surface)) 44%, color-mix(in srgb, #f43f5e 3%, var(--surface)) 86%),
+    var(--surface)!important;
+  border-color: color-mix(in srgb, #f43f5e 50%, var(--line))!important;
+  box-shadow: 0 8px 24px rgba(225, 29, 72, .13);
+}
+.p2-record.tone-off::before {
+  background: linear-gradient(180deg, #fb7185, #e11d48)!important;
+  box-shadow: 0 0 10px rgba(244, 63, 94, .45);
+}
+.p2-record.tone-muted {
+  background:
+    linear-gradient(100deg, color-mix(in srgb, #94a3b8 22%, var(--surface)) 0%, color-mix(in srgb, #cbd5e1 10%, var(--surface)) 44%, var(--surface) 86%),
+    var(--surface)!important;
+  border-color: color-mix(in srgb, #94a3b8 42%, var(--line))!important;
+}
+.p2-record.tone-muted::before {
+  background: linear-gradient(180deg, #94a3b8, #64748b)!important;
+}
 .p2-record-heading {
   display: flex; align-items: flex-start; justify-content: space-between;
   gap: 12px; flex-wrap: wrap;
