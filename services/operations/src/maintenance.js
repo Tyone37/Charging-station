@@ -404,7 +404,7 @@ export const MaintenanceMethods = {
         (!query.stationId || j.station_id === query.stationId) &&
         (!query.state || j.state === query.state),
     );
-    const p = page(data, query, "job_id");
+    const p = page(data, query, "job_id", "created_at", true);
     const items = [];
     for (const j of p.items) {
       const t = await this.target(this.pool, j.target_type, j.target_id);
@@ -412,7 +412,11 @@ export const MaintenanceMethods = {
       items.push({
         jobId: j.job_id,
         stationId: j.station_id,
-        target: { type: j.target_type, id: j.target_id },
+        target: {
+          type: j.target_type,
+          id: j.target_id,
+          label: t.row.label || t.row.name || t.row.code || j.target_id,
+        },
         mode: j.mode,
         state: j.state,
         reason: j.reason,

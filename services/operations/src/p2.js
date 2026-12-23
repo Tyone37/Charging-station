@@ -33,6 +33,11 @@ export async function stationConfig(m, actor, id) {
       m.pool,
       "SELECT * FROM opening_window WHERE station_id=? ORDER BY day_of_week,start_minute",
       [id],
+    ),
+    activeJobs = await rows(
+      m.pool,
+      "SELECT job_id,target_type,target_id,mode,state,reason,version,created_at FROM maintenance_job WHERE station_id=? AND state<>'RESTORED' ORDER BY created_at DESC",
+      [id],
     );
   return {
     stationId: id,
@@ -43,6 +48,17 @@ export async function stationConfig(m, actor, id) {
     longitude: Number(s.longitude),
     configVersion: s.config_version,
     serviceStatus: s.service_status,
+    serverTime: iso(m.ops.now()),
+    activeJobs: activeJobs.map((j) => ({
+      jobId: j.job_id,
+      targetType: j.target_type,
+      targetId: j.target_id,
+      mode: j.mode,
+      state: j.state,
+      reason: j.reason,
+      version: j.version,
+      createdAt: iso(j.created_at),
+    })),
     openingWindows: ws.map((w) => ({
       dayOfWeek: w.day_of_week,
       startMinute: w.start_minute,

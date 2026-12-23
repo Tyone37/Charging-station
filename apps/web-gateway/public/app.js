@@ -94,6 +94,14 @@ const messages = {
     "Cổng chưa sẵn sàng hoặc chưa có bằng chứng bàn giao. Vui lòng thử lại sau.",
   PORT_OFFLINE:
     "Cổng đang mất kết nối với thiết bị. Vui lòng thử lại khi cổng kết nối trở lại.",
+  MAINTENANCE_ACTIVE:
+    "Vẫn còn hồ sơ bảo trì đang mở ở cấp trên hoặc trên thiết bị này. Hãy phục vụ lại hồ sơ đó trước.",
+  JOB_NOT_RESTORABLE:
+    "Hồ sơ bảo trì không còn ở trạng thái có thể phục vụ lại. Vui lòng làm mới danh sách.",
+  EVIDENCE_REQUIRED:
+    "Còn phiên sạc đang chạy, tạm giữ cổng hoặc sự cố chưa xử lý nên chưa thể phục vụ lại.",
+  CONFIG_NOT_READY:
+    "Cấu hình trạm/trụ chưa có cổng sạc nào sẵn sàng để phục vụ lại.",
   PAYMENT_IN_PROGRESS:
     "Một lần thanh toán đang được xác minh. Hãy theo dõi trạng thái, chưa mở lần mới.",
   ALREADY_PAID: "Phiếu này đã được thanh toán.",

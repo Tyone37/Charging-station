@@ -152,15 +152,55 @@ export async function maintenance(context) {
     filter,
     records,
   );
+  const stateLabel = (state) =>
+    ({
+      DRAINING: "Đang chờ phiên/bàn giao",
+      ACTIVE: "Đang bảo trì",
+      OUT_OF_SERVICE: "Đã ngừng phục vụ",
+      RESTORED: "Đã phục vụ lại",
+    })[state] || state;
+  const stateTone = (state) =>
+    ({
+      DRAINING: "is-warn",
+      ACTIVE: "is-warn",
+      OUT_OF_SERVICE: "is-off",
+      RESTORED: "is-ok",
+    })[state] || "is-muted";
+  const targetTypeLabel = (type) =>
+    ({ STATION: "Cấp Trạm", PILLAR: "Cấp Trụ", PORT: "Cấp Cổng" })[type] ||
+    type;
+
   function draw(data) {
-    for (const job of list(data))
-      records.append(
-        u.card(
-          `Bảo trì ${stationData.find((s) => s.stationId === job.stationId)?.name || job.stationId}`,
-          `${{ DRAINING: "Đang chờ phiên/bàn giao", ACTIVE: "Đang bảo trì", OUT_OF_SERVICE: "Đã ngừng phục vụ", RESTORED: "Đã phục vụ lại" }[job.state] || job.state} — ${u.time(job.createdAt)}`,
-          h("p", {}, job.reason),
-          ["ACTIVE", "OUT_OF_SERVICE"].includes(job.state)
-            ? u.button("Xác nhận phục vụ lại", () =>
+    const jobs = list(data);
+    const openStationIds = new Set(
+      jobs
+        .filter((j) => j.target?.type === "STATION" && j.state !== "RESTORED")
+        .map((j) => j.stationId),
+    );
+    for (const job of jobs) {
+      const stationName =
+        stationData.find((s) => s.stationId === job.stationId)?.name ||
+        job.stationId;
+      const targetName = job.target?.label || job.target?.id || "";
+      const title =
+        job.target?.type === "STATION"
+          ? `${stationName}`
+          : `${targetName} — ${stationName}`;
+      const blockedByStation =
+        job.target?.type !== "STATION" &&
+        job.state !== "RESTORED" &&
+        openStationIds.has(job.stationId);
+      const card = u.card(
+        title,
+        `${targetTypeLabel(job.target?.type)} · Tạo lúc ${u.time(job.createdAt)}${job.restoredAt ? ` · Phục vụ lại ${u.time(job.restoredAt)}` : ""}`,
+        h("p", {}, job.reason),
+        blockedByStation
+          ? u.note("Cần phục vụ lại hồ sơ cấp Trạm trước khi phục vụ lại mục này.", true)
+          : null,
+        ["ACTIVE", "OUT_OF_SERVICE"].includes(job.state)
+          ? u.button(
+              "Xác nhận phục vụ lại",
+              () =>
                 u.confirm(
                   "Phục vụ lại",
                   "Chỉ xác nhận khi đã kiểm tra thiết bị. Hệ thống vẫn yêu cầu tín hiệu mới và đủ chứng cứ bàn giao.",
@@ -172,10 +212,22 @@ export async function maintenance(context) {
                     await refresh();
                   },
                 ),
-              )
-            : null,
-        ),
+              blockedByStation ? "secondary" : "primary",
+            )
+          : null,
       );
+      const heading = card.querySelector(".p2-record-heading");
+      if (heading) {
+        heading.append(
+          h(
+            "span",
+            { class: `p2-status-pill ${stateTone(job.state)}` },
+            stateLabel(job.state),
+          ),
+        );
+      }
+      records.append(card);
+    }
     u.more(
       records,
       data.nextCursor,
