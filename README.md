@@ -5,7 +5,7 @@
 Cài Docker Desktop và mở Docker trước khi chạy.
 
 ```powershell
-git clone -b feature/p2-management https://github.com/Tyone37/Charging-station.git
+git clone https://github.com/Tyone37/Charging-station.git
 cd Charging-station
 Copy-Item .env.example .env
 docker compose up -d --build --wait
