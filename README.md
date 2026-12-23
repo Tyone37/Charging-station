@@ -18,7 +18,7 @@ Mở **http://localhost:3000**. Lần build đầu tải thư viện Node/Java v
 | `customer1` | `Demo123!`       | Khách thứ nhất                                         |
 | `customer2` | `Demo123!`       | Khách thứ hai, dùng thử tranh lịch                     |
 | `manager`   | `Demo123!`       | Quản lý trạm `station-1`                               |
-| `admin`     | `LocalAdmin123!` | Quản trị tài khoản, cấp quyền theo trạm và xem nhật ký |
+| `admin`     | `Demo123!`       | Quản trị tài khoản, cấp quyền theo trạm và xem nhật ký |
 
 Quản trị viên được tạo lần đầu từ `ADMIN_IDENTIFIER`, `ADMIN_PASSWORD`, `ADMIN_AUDIT_READ` trong `.env`. Đổi cấu hình sau đó không ghi đè tài khoản đã có. Với checkout cũ, bổ sung các biến ADMIN và `RECEIPT_HMAC_KEY`/`RECEIPT_HMAC_KEY_ID` từ mẫu mới; giữ khóa receipt cũ khi còn biên nhận cần đọc. Không ghi mật khẩu hoặc khóa triển khai thật vào Git.
 
@@ -77,9 +77,3 @@ node --test tests/end-to-end/p2.test.mjs
 ```
 
 Bộ E2E dùng các tài khoản mẫu và tạo dữ liệu thử. Nó chỉnh giờ bắt đầu của lượt đặt thử trong MySQL để kiểm tra START ngay, khởi động lại Vận hành và tạm dừng/khởi động Thu phí để kiểm tra phục hồi. Chạy trên môi trường demo/kiểm thử của nhóm. Mọi ca đều truy cập nghiệp vụ qua Gateway.
-
-## Làm việc nhóm và CI/CD
-
-Đọc [phân công đợt 1](docs/dot-1.md) và [quy ước đóng góp](CONTRIBUTING.md). Mỗi nhánh chức năng xuất phát từ bản P1 chung đã tích hợp, để thành viên tiếp tục phát triển đúng phần được giao.
-
-GitHub Actions chạy **Verify** trên mọi PR, kể cả PR phụ thuộc nhánh P1, và push vào `develop`, `main`. Pipeline dùng MySQL 8.4 cho kiểm thử giao dịch và nâng cấp dữ liệu, chạy kiểm thử Node và Maven. Nhóm có thể chạy E2E P1 và P2 thủ công theo hướng dẫn ở trên. Khi push vào `main` vượt qua Verify, **Package source** đóng gói đúng commit thành `.tar.gz` kèm checksum SHA-256. Tải trong **Actions → CI and delivery → Artifacts**, lưu 30 ngày.
