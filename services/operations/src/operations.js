@@ -891,6 +891,33 @@ export class Operations {
       });
     return { items };
   }
+  async tariffHistory(actor, id) {
+    await this.granted(this.pool, actor, id);
+    const now = this.now();
+    const list = await rows(
+      this.pool,
+      "SELECT tariff_version, price_vnd_per_kwh, effective_at, changed_by FROM tariff WHERE station_id=? ORDER BY effective_at DESC, tariff_version DESC LIMIT 50",
+      [id],
+    );
+    let activeMarked = false;
+    const items = list.map((r) => {
+      const effMs = new Date(r.effective_at).getTime();
+      let status = "PAST";
+      if (effMs > now) status = "SCHEDULED";
+      else if (!activeMarked) {
+        status = "ACTIVE";
+        activeMarked = true;
+      }
+      return {
+        tariffVersion: r.tariff_version,
+        priceVndPerKwh: String(r.price_vnd_per_kwh),
+        effectiveAt: iso(r.effective_at),
+        changedBy: r.changed_by,
+        status,
+      };
+    });
+    return { stationId: id, serverTime: iso(now), items };
+  }
   async tariff(actor, id, key, body, correlationId) {
     integer(body.priceVndPerKwh, { positive: true, max: 1000000000n });
     if (

@@ -26,6 +26,7 @@ const operationsRoutes = [
   ["GET", /^\/sessions\/[^/]+$/],
   ["POST", /^\/sessions\/[^/]+\/stop$/],
   ["GET", /^\/operator\/stations$/],
+  ["GET", /^\/operator\/stations\/[^/]+\/tariffs$/],
   ["POST", /^\/operator\/stations\/[^/]+\/tariffs$/],
   ["GET", /^\/operator\/sales$/],
   ["GET", /^\/admin\/stations\/[^/]+\/grants$/],
