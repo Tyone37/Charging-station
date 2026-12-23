@@ -1,4 +1,5 @@
 "use strict";
+import { installBookingPicker } from "./booking-picker.js";
 import { createApiClient, withBusyButton } from "./client.js";
 import { sessionControls } from "./session-controls.js";
 import { ui as managementUI } from "./p2/common.js";
@@ -189,7 +190,7 @@ function empty(target, title, description, iconName = "search") {
     h(
       "div",
       { class: "empty" },
-      h("span", { class: "empty-symbol" }, icon(iconName)),
+      h("span", { class: "empty-symbol" }, illustration(iconName === "calendar" ? "booking" : iconName === "warning" ? "care" : "charging")),
       h("strong", {}, title),
       h("p", { class: "empty-description" }, description),
     ),
@@ -200,7 +201,12 @@ function loading(target, text = "Đang tải dữ liệu…") {
 }
 function notify(message, kind = "info") {
   const el = $("#notice");
-  el.textContent = message;
+  const iconName =
+    kind === "error" ? "warning" : kind === "success" ? "check" : "bolt";
+  el.replaceChildren(
+    h("span", { class: "notice-icon", "aria-hidden": "true" }, icon(iconName)),
+    h("span", {}, message),
+  );
   el.className = `notice ${kind}`;
   el.hidden = false;
 }
@@ -242,11 +248,14 @@ const api = createApiClient({
 });
 function signOutView() {
   state.user = null;
+  sessionStorage.removeItem("tramsac_login_name");
   closeDialog();
   $("#app-view").hidden = true;
   $("#login-view").hidden = false;
   $("#account").hidden = true;
+  $(".tabs").hidden = true;
   $("#login-form").elements.password.value = "";
+  setAuthMode(false);
   $("#login-form").elements.identifier.focus();
 }
 async function signInView(user) {
@@ -254,10 +263,13 @@ async function signInView(user) {
   $("#login-view").hidden = true;
   $("#app-view").hidden = false;
   $("#account").hidden = false;
+  $(".tabs").hidden = false;
   const manager = user.role === "MANAGER",
     admin = user.role === "ADMIN";
-  $("#account-name").textContent =
-    `${admin ? "Quản trị viên" : manager ? "Quản lý" : "Khách hàng"} · ${user.accountId}`;
+  const roleLabel = admin ? "Quản trị viên" : manager ? "Quản lý" : "Khách hàng";
+  $("#account-name").replaceChildren(
+    h("span", { class: "account-role" }, roleLabel),
+  );
   const visible = new Set(
     admin
       ? ["accounts", ...(user.flags?.auditRead ? ["audit"] : [])]
@@ -280,7 +292,51 @@ async function signInView(user) {
     await switchTab("operator");
   } else await switchTab(admin ? "accounts" : "explore");
 }
+const destinations = {
+  explore: "Tìm trạm", bookings: "Lượt đặt", operator: "Giá", sales: "Tra cứu",
+  configuration: "Trạm", maintenance: "Bảo trì", incidents: "Sự cố",
+  collections: "Tổng thu", accounts: "Tài khoản", audit: "Nhật ký",
+};
+
+function featureArt(name, type) {
+  return h("span", {
+    class: `feature-art ${type} art-${name}`,
+    "aria-hidden": "true",
+  });
+}
+
+function setupDock() {
+  const nav = $(".tabs");
+  const marker = h("span", { class: "dock-marker", "aria-hidden": "true" });
+  nav.prepend(marker);
+  for (const tab of nav.querySelectorAll("button")) {
+    const short = destinations[tab.dataset.tab];
+    const label = tab.textContent.trim();
+    tab.setAttribute("aria-label", label);
+    tab.title = label;
+    tab.replaceChildren(
+      featureArt(tab.dataset.tab, "nav-art"),
+      h("span", { class: "dock-label" }, label),
+      h("span", { class: "dock-short" }, short),
+    );
+  }
+  function place() {
+    const current = nav.querySelector("button.active:not([hidden])");
+    if (!current?.offsetWidth) return;
+    marker.style.width = current.offsetWidth + "px";
+    marker.style.height = current.offsetHeight + "px";
+    marker.style.transform = `translate(${current.offsetLeft}px, ${current.offsetTop}px)`;
+    nav.classList.toggle("many", nav.querySelectorAll("button:not([hidden])").length > 3);
+
+  }
+  const observer = new ResizeObserver(place);
+  observer.observe(nav);
+  nav.querySelectorAll("button").forEach(tab => observer.observe(tab));
+  new MutationObserver(place).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
+}
+
 async function switchTab(name) {
+  if (state.tab !== name) window.scrollTo({ top: 0, behavior: "instant" });
   state.tab = name;
   $("#notice").hidden = true;
   document.querySelectorAll("[data-tab]").forEach((el) => {
@@ -329,6 +385,9 @@ function managementContext(target) {
     },
   };
 }
+function illustration(name, className = "") {
+  return h("img", { src: `./assets/${name}-3d.png`, alt: "", class: `illustration-3d ${className}`, loading: "lazy", width: "160", height: "160" });
+}
 function installManagement() {
   const nav = $(".tabs"),
     workspace = $(".workspace-content");
@@ -368,6 +427,17 @@ function installManagement() {
     );
   }
 }
+function decorateWorkspace() {
+  document.querySelectorAll(".panel").forEach(panel => {
+    const name = panel.id.replace("-panel", "");
+    if (name === "explore") return;
+    const heading = panel.querySelector(".page-heading");
+    if (heading) {
+      heading.classList.add("illustrated-heading");
+      heading.append(featureArt(name, "heading-art"));
+    }
+  });
+}
 function openDialog(title) {
   clearTimeout(state.timer);
   state.sessionId = null;
@@ -377,10 +447,15 @@ function openDialog(title) {
   if (!$("#detail-dialog").open) $("#detail-dialog").showModal();
   return state.dialogVersion;
 }
+let activeStationPicker = null;
 function closeDialog() {
   clearTimeout(state.timer);
   state.sessionId = null;
   state.dialogVersion++;
+  if (activeStationPicker) {
+    activeStationPicker.destroy();
+    activeStationPicker = null;
+  }
   if ($("#detail-dialog").open) $("#detail-dialog").close();
 }
 function details(entries) {
@@ -416,6 +491,10 @@ async function searchStations(more = false) {
       loading(target, "Đang tìm các trạm phù hợp…");
     }
     const params = searchParams($("#search-form"));
+    if (state.showAllStations) {
+      params.set("radiusKm", "20000");
+      params.delete("connectorType");
+    }
     const times = searchTimes();
     params.set("startAt", times.startAt);
     params.set("endAt", times.endAt);
@@ -438,10 +517,31 @@ async function searchStations(more = false) {
               h(
                 "div",
                 { class: "station-heading" },
-                h("span", { class: "station-symbol" }, icon("station")),
-                h("h3", {}, station.name),
+                h(
+                  "span",
+                  { class: "station-symbol" },
+                  h("img", {
+                    src: "./assets/station-icon-3d.jpg",
+                    alt: "",
+                    class: "station-3d-thumb",
+                    loading: "lazy",
+                    width: "64",
+                    height: "64",
+                  }),
+                ),
+                h(
+                  "div",
+                  { class: "station-title-wrap" },
+                  h("h3", {}, station.name),
+                  h(
+                    "span",
+                    { class: "station-live-pill" },
+                    h("span", { class: "station-live-dot", "aria-hidden": "true" }),
+                    "Sẵn sàng phục vụ",
+                  ),
+                ),
               ),
-              h("span", { class: "distance" }, `${station.distanceKm} km`),
+              h("span", { class: "distance" }, icon("route"), `${station.distanceKm} km`),
             ),
             h(
               "p",
@@ -467,9 +567,9 @@ async function searchStations(more = false) {
               h("small", {}, " / kWh"),
             ),
             button(
-              "Chọn cổng",
+              [h("span", {}, "Chọn cổng"), icon("arrow-right")],
               () => viewStation(station.stationId),
-              "primary small",
+              "primary small station-cta",
             ),
           ),
         ),
@@ -491,137 +591,397 @@ async function searchStations(more = false) {
     showError(error);
   }
 }
+function formatOpeningHours(raw) {
+  if (!raw || typeof raw !== "string") return "—";
+  const parts = raw.split(",").map((s) => s.trim()).filter(Boolean);
+  const all247 =
+    parts.length === 7 &&
+    parts.every((p) => /^\d:\s*00:00\s*[–-]\s*24:00$/.test(p));
+  if (all247) return "Mở cửa 24/7 · Tất cả các ngày";
+  const dayNames = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"];
+  return parts
+    .map((p) => p.replace(/^([0-6]):/, (_, d) => `${dayNames[Number(d)]}:`))
+    .join(" · ");
+}
+function formatPowerKw(watts) {
+  const n = Number(watts);
+  if (!Number.isFinite(n) || n <= 0) return "—";
+  return `${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 1 }).format(n / 1000)} kW`;
+}
 async function viewStation(id) {
   const version = openDialog("Chọn cổng sạc");
+  if (activeStationPicker) {
+    activeStationPicker.destroy();
+    activeStationPicker = null;
+  }
   try {
-    const times = state.search?.times || searchTimes();
-    const station = await api(
-      `/stations/${encodeURIComponent(id)}?${new URLSearchParams(times)}`,
-    );
+    let times = state.search?.times || searchTimes();
+    const fetchStation = (t) =>
+      api(`/stations/${encodeURIComponent(id)}?${new URLSearchParams(t)}`);
+    const station = await fetchStation(times);
     if (version !== state.dialogVersion) return;
     $("#dialog-title").textContent = station.name;
     const content = $("#dialog-content");
-    content.replaceChildren(
-      h("p", { class: "detail-intro" }, station.address),
-      details([
-        ["Giá hiện tại", `${money(station.priceVndPerKwh)} / kWh`],
-        ["Khung giờ đặt", `${time(times.startAt)} → ${time(times.endAt)}`],
-        ["Giờ mở cửa", station.openingHours],
-      ]),
-      inlineNotice(
-        "Giá được chốt khi bạn xác nhận bắt đầu sạc. Một cổng còn lịch trống có thể vẫn cần chờ thiết bị bàn giao trước khi bắt đầu.",
+
+    const startInput = h("input", {
+      name: "startAt",
+      type: "datetime-local",
+      step: "1800",
+      value: localTime(Date.parse(times.startAt)),
+    });
+    const endInput = h("input", {
+      name: "endAt",
+      type: "datetime-local",
+      step: "1800",
+      value: localTime(Date.parse(times.endAt)),
+    });
+    const timeForm = h(
+      "form",
+      { class: "modal-time-form" },
+      h(
+        "div",
+        { class: "modal-time-grid" },
+        h("label", {}, "Bắt đầu", startInput),
+        h("span", { class: "modal-time-arrow", "aria-hidden": "true" }, "→"),
+        h("label", {}, "Kết thúc", endInput),
       ),
     );
-    for (const port of station.ports || []) {
-      const available = (port.bookableIntervals || []).some(
-        (i) =>
-          Date.parse(i.startAt) <= Date.parse(times.startAt) &&
-          Date.parse(i.endAt) >= Date.parse(times.endAt),
+    const durationSlider = h("span", { class: "duration-slider", "aria-hidden": "true" });
+    const durationButtons = [30, 60, 90, 120].map((mins) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "duration-pill",
+          "data-mins": String(mins),
+          onclick: () => {
+            const s = Date.parse(toIso(startInput.value));
+            endInput.value = localTime(s + mins * 60000);
+            activeStationPicker?.sync();
+            onTimeUpdated();
+          },
+        },
+        `${mins} phút`,
+      ),
+    );
+    const durationSegment = h(
+      "div",
+      { class: "duration-segment" },
+      durationSlider,
+      ...durationButtons,
+    );
+    const durationRow = h(
+      "div",
+      { class: "modal-duration-pills" },
+      h("span", { class: "duration-label" }, "Thời lượng nhanh"),
+      durationSegment,
+    );
+    const durationBadge = h("span", { class: "modal-duration-badge" });
+    const portsWrap = h("div", { class: "modal-ports-wrap" });
+
+    function placeDurationSlider() {
+      const activeBtn = durationButtons.find((b) => b.classList.contains("is-active"));
+      if (!activeBtn || !activeBtn.offsetWidth) {
+        durationSlider.style.opacity = "0";
+        return;
+      }
+      durationSlider.style.opacity = "1";
+      durationSlider.style.width = `${activeBtn.offsetWidth}px`;
+      durationSlider.style.height = `${activeBtn.offsetHeight}px`;
+      durationSlider.style.transform = `translate(${activeBtn.offsetLeft}px, ${activeBtn.offsetTop}px)`;
+    }
+
+    function renderDurationPills() {
+      const durMin = Math.round(
+        (Date.parse(toIso(endInput.value)) - Date.parse(toIso(startInput.value))) /
+          60000,
       );
-      content.append(
-        h(
-          "div",
-          { class: "port-card" },
+      durationBadge.textContent = `${durMin} phút`;
+      durationButtons.forEach((btn) => {
+        btn.classList.toggle("is-active", Number(btn.dataset.mins) === durMin);
+      });
+      requestAnimationFrame(placeDurationSlider);
+    }
+
+    function renderPorts(st, currentTimes) {
+      const ports = st.ports || [];
+      const portList = h("div", { class: "modal-port-list" });
+      for (const port of ports) {
+        const available = (port.bookableIntervals || []).some(
+          (i) =>
+            Date.parse(i.startAt) <= Date.parse(currentTimes.startAt) &&
+            Date.parse(i.endAt) >= Date.parse(currentTimes.endAt),
+        );
+        portList.append(
           h(
             "div",
-            { class: "card-top" },
-            h("h3", {}, port.label || port.portId),
-            badge(port.disconnected ? "OFFLINE" : port.serviceStatus),
-          ),
-          h(
-            "p",
-            {},
-            `${port.connectorType} · ${energy(port.ratedPowerW).replace("kWh", "kW")} · ${port.readyToStart ? "Thiết bị sẵn sàng" : "Chưa sẵn sàng bắt đầu"}`,
-          ),
-          h(
-            "p",
-            {},
-            available
-              ? "Có lịch trống trong khung giờ đã chọn."
-              : "Không có khung giờ đặt phù hợp.",
-          ),
-          button(
-            "Đặt cổng này",
-            async () => {
-              const receipt = await api("/bookings", {
-                method: "POST",
-                body: { portId: port.portId, ...times },
-              });
-              closeDialog();
-              notify(
-                `Đặt chỗ thành công · ${receipt.bookingCode}. Hãy đến đúng khung giờ đã đặt.`,
-                "success",
-              );
-              await switchTab("bookings");
-              notify(
-                `Đặt chỗ thành công · ${receipt.bookingCode}. Hãy đến đúng khung giờ đã đặt.`,
-                "success",
-              );
+            {
+              class: `port-card port-card-v2${available ? " is-available" : " is-unavailable"}`,
             },
-            "primary",
-            { disabled: !available },
+            h(
+              "div",
+              { class: "port-card-head" },
+              h(
+                "div",
+                { class: "port-title-group" },
+                h("span", { class: "port-icon-box", "aria-hidden": "true" }, icon("plug")),
+                h("h4", {}, port.label || port.portId),
+              ),
+              badge(port.disconnected ? "OFFLINE" : port.serviceStatus),
+            ),
+            h(
+              "div",
+              { class: "port-specs" },
+              h("span", { class: "port-spec-chip" }, icon("plug"), port.connectorType),
+              h(
+                "span",
+                { class: "port-spec-chip port-spec-power" },
+                icon("bolt"),
+                formatPowerKw(port.ratedPowerW),
+              ),
+              h(
+                "span",
+                { class: `port-spec-chip${port.readyToStart ? " is-ready" : ""}` },
+                icon(port.readyToStart ? "check" : "warning"),
+                port.readyToStart ? "Thiết bị sẵn sàng" : "Chưa sẵn sàng",
+              ),
+            ),
+            h(
+              "div",
+              { class: "port-card-foot" },
+              h(
+                "span",
+                { class: `port-avail-text${available ? " good" : " bad"}` },
+                icon(available ? "check" : "clock"),
+                available
+                  ? "Có lịch trống trong khung giờ đã chọn"
+                  : "Không có khung giờ đặt phù hợp",
+              ),
+              button(
+                [h("span", {}, "Đặt cổng này"), icon("arrow-right")],
+                async () => {
+                  const receipt = await api("/bookings", {
+                    method: "POST",
+                    body: { portId: port.portId, ...currentTimes },
+                  });
+                  closeDialog();
+                  notify(
+                    `Đặt chỗ thành công · ${receipt.bookingCode}. Hãy đến đúng khung giờ đã đặt.`,
+                    "success",
+                  );
+                  await switchTab("bookings");
+                  notify(
+                    `Đặt chỗ thành công · ${receipt.bookingCode}. Hãy đến đúng khung giờ đã đặt.`,
+                    "success",
+                  );
+                },
+                "primary small station-cta",
+                { disabled: !available },
+              ),
+            ),
           ),
+        );
+      }
+      portsWrap.replaceChildren(
+        h(
+          "div",
+          { class: "modal-ports-heading" },
+          h("h3", {}, "Danh sách cổng sạc"),
+          h("span", { class: "count" }, `${ports.length} cổng`),
         ),
+        ports.length ? portList : inlineNotice("Trạm chưa có cổng phù hợp."),
       );
     }
-    if (!station.ports?.length)
-      content.append(inlineNotice("Trạm chưa có cổng phù hợp."));
+
+    let timeReqSeq = 0;
+    async function onTimeUpdated() {
+      const nextStart = toIso(startInput.value);
+      const nextEnd = toIso(endInput.value);
+      if (Date.parse(nextEnd) <= Date.parse(nextStart)) return;
+      times = { startAt: nextStart, endAt: nextEnd };
+      state.search = { times };
+      const sf = $("#search-form");
+      if (sf) {
+        sf.elements.startAt.value = startInput.value;
+        sf.elements.endAt.value = endInput.value;
+        mainSearchPicker?.sync();
+      }
+      renderDurationPills();
+      const seq = ++timeReqSeq;
+      portsWrap.classList.add("is-refreshing");
+      try {
+        const updated = await fetchStation(times);
+        if (version !== state.dialogVersion || seq !== timeReqSeq) return;
+        portsWrap.classList.add("no-anim");
+        renderPorts(updated, times);
+      } catch (err) {
+        if (version === state.dialogVersion && seq === timeReqSeq)
+          showError(err, portsWrap);
+      } finally {
+        if (seq === timeReqSeq) portsWrap.classList.remove("is-refreshing");
+      }
+    }
+
+    content.replaceChildren(
+      h(
+        "div",
+        { class: "station-modal-address" },
+        icon("pin"),
+        h("span", {}, station.address),
+      ),
+      h(
+        "div",
+        { class: "station-modal-metrics" },
+        h(
+          "div",
+          { class: "modal-metric-card modal-metric-price" },
+          h("span", { class: "modal-metric-label" }, icon("bolt"), "Giá sạc hiện tại"),
+          h(
+            "strong",
+            { class: "modal-metric-value" },
+            money(station.priceVndPerKwh),
+            h("small", {}, " / kWh"),
+          ),
+        ),
+        h(
+          "div",
+          { class: "modal-metric-card" },
+          h("span", { class: "modal-metric-label" }, icon("calendar"), "Giờ mở cửa"),
+          h(
+            "strong",
+            { class: "modal-metric-value modal-metric-time" },
+            formatOpeningHours(station.openingHours),
+          ),
+        ),
+        h(
+          "div",
+          { class: "modal-metric-card modal-metric-full modal-time-card" },
+          h(
+            "div",
+            { class: "modal-time-head" },
+            h("span", { class: "modal-metric-label" }, icon("clock"), "Chọn khung giờ đặt"),
+            durationBadge,
+          ),
+          timeForm,
+          durationRow,
+        ),
+      ),
+      h(
+        "div",
+        { class: "station-modal-note" },
+        h("span", { class: "note-icon-badge", "aria-hidden": "true" }, icon("warning")),
+        h(
+          "div",
+          { class: "note-copy" },
+          h("strong", {}, "Lưu ý trước khi đặt: "),
+          "Giá được chốt khi bạn xác nhận bắt đầu sạc. Một cổng còn lịch trống có thể vẫn cần chờ thiết bị bàn giao trước khi bắt đầu.",
+        ),
+      ),
+      portsWrap,
+    );
+    activeStationPicker = installBookingPicker(timeForm, {
+      h,
+      icon,
+      localTime,
+      toIso,
+      onChange: onTimeUpdated,
+    });
+    renderDurationPills();
+    renderPorts(station, times);
   } catch (error) {
     if (version === state.dialogVersion) showError(error, $("#dialog-content"));
   }
 }
 function bookingCard(booking, operator = false) {
+  const code = booking.bookingCode || booking.bookingId;
+  const statusTone = [
+    "COMPLETED",
+    "PAID",
+    "SUCCEEDED",
+    "CONFIRMED",
+    "CHARGING",
+    "IN_USE",
+  ].includes(booking.status)
+    ? "good"
+    : ["CANCELLED", "EXPIRED", "FAILED", "START_FAILED", "INTERRUPTED"].includes(
+          booking.status,
+        )
+      ? "bad"
+      : "pending";
+  const infoBoxes = [
+    h(
+      "div",
+      { class: "booking-info-box" },
+      h("span", { class: "booking-box-label" }, icon("plug"), "Cổng sạc"),
+      h("strong", { class: "booking-box-value" }, booking.portLabel || booking.portId || "Cổng sạc"),
+    ),
+    h(
+      "div",
+      { class: "booking-info-box booking-info-box-wide" },
+      h("span", { class: "booking-box-label" }, icon("clock"), "Khung giờ đặt"),
+      h("strong", { class: "booking-box-value" }, `${time(booking.startAt)} → ${time(booking.endAt)}`),
+    ),
+    booking.cancellationReason
+      ? h(
+          "div",
+          { class: "booking-info-box booking-info-box-warn" },
+          h("span", { class: "booking-box-label" }, icon("warning"), "Lý do hủy"),
+          h("strong", { class: "booking-box-value" }, reasonText(booking.cancellationReason)),
+        )
+      : h(
+          "div",
+          { class: "booking-info-box" },
+          h("span", { class: "booking-box-label" }, icon("receipt"), "Mã lượt đặt"),
+          h("strong", { class: "booking-box-value booking-box-code" }, code),
+        ),
+  ];
   return h(
     "article",
-    { class: "booking-card" },
-    h(
-      "span",
-      { class: "booking-symbol" },
-      icon(operator ? "receipt" : "calendar"),
-    ),
+    { class: `booking-card booking-card-v2 tone-${statusTone}` },
     h(
       "div",
-      { class: "booking-main" },
-      h("span", { class: "code" }, booking.bookingCode || booking.bookingId),
-      h("h3", {}, booking.stationLabel || booking.stationId || "Trạm sạc"),
+      { class: "booking-card-top" },
       h(
-        "p",
-        { class: "booking-meta" },
-        booking.portLabel || booking.portId || "Cổng sạc",
+        "div",
+        { class: "booking-card-identity" },
+        h(
+          "span",
+          { class: "booking-symbol" },
+          illustration(operator ? "payment" : "booking"),
+        ),
+        h(
+          "div",
+          { class: "booking-title-group" },
+          h("h3", {}, booking.stationLabel || booking.stationId || "Trạm sạc"),
+          h("span", { class: "code booking-code-chip" }, code),
+        ),
       ),
       h(
-        "p",
-        { class: "booking-meta" },
-        `${time(booking.startAt)} → ${time(booking.endAt)}`,
+        "div",
+        { class: "booking-card-right" },
+        badge(booking.status),
+        h(
+          "div",
+          { class: "actions" },
+          button(
+            [h("span", {}, operator ? "Xem giao dịch" : "Xem chi tiết"), icon("arrow-right")],
+            () =>
+              operator
+                ? viewSale(booking.bookingId)
+                : viewBooking(booking.bookingId),
+            "secondary small station-cta",
+          ),
+          !operator && booking.sessionId
+            ? button(
+                [icon("bolt"), h("span", {}, "Theo dõi sạc")],
+                () => viewSession(booking.sessionId),
+                "primary small station-cta",
+              )
+            : null,
+        ),
       ),
-      booking.cancellationReason
-        ? h(
-            "p",
-            { class: "booking-meta" },
-            `Lý do: ${reasonText(booking.cancellationReason)}`,
-          )
-        : null,
     ),
-    badge(booking.status),
-    h(
-      "div",
-      { class: "actions" },
-      button(
-        operator ? "Xem giao dịch" : "Xem chi tiết",
-        () =>
-          operator
-            ? viewSale(booking.bookingId)
-            : viewBooking(booking.bookingId),
-        "secondary small",
-      ),
-      !operator && booking.sessionId
-        ? button(
-            "Theo dõi sạc",
-            () => viewSession(booking.sessionId),
-            "primary small",
-          )
-        : null,
-    ),
+    h("div", { class: "booking-info-boxes" }, ...infoBoxes),
   );
 }
 async function loadBookings(more = false) {
@@ -1098,13 +1458,29 @@ async function loadOperator() {
             h(
               "div",
               { class: "station-heading" },
-              h("span", { class: "station-symbol" }, icon("station")),
-              h("h3", {}, station.name),
-            ),
-            h(
-              "p",
-              { class: "tariff-meta" },
-              `Hiệu lực: ${time(station.effectiveAt)}`,
+              h(
+                "span",
+                { class: "station-symbol" },
+                h("img", {
+                  src: "./assets/station-icon-3d.jpg",
+                  alt: "",
+                  class: "station-3d-thumb",
+                  loading: "lazy",
+                  width: "64",
+                  height: "64",
+                }),
+              ),
+              h(
+                "div",
+                { class: "station-title-wrap" },
+                h("h3", {}, station.name),
+                h(
+                  "span",
+                  { class: "station-live-pill" },
+                  h("span", { class: "station-live-dot", "aria-hidden": "true" }),
+                  `Hiệu lực: ${time(station.effectiveAt)}`,
+                ),
+              ),
             ),
           ),
           h(
@@ -1346,10 +1722,39 @@ async function viewSale(id) {
   }
 }
 installManagement();
+decorateWorkspace();
+setupDock();
+$("#hero-find").addEventListener("click", () => {
+  $("#search-form").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center" });
+  $("#search-form .date-trigger").focus({ preventScroll: true });
+});
+function setAuthMode(registering) {
+  const loginForm = $("#login-form");
+  const registerForm = $("#register-form");
+  const toggle = $("#register-toggle");
+  const card = $(".login-card");
+  const heading = card?.querySelector("h2");
+  const subtitle = card?.querySelector(":scope > .muted");
+  const samples = card?.querySelector(".sample-accounts");
+  loginForm.hidden = registering;
+  registerForm.hidden = !registering;
+  if (samples) samples.hidden = registering;
+  if (heading) heading.textContent = registering ? "Tạo tài khoản," : "Chào bạn,";
+  if (subtitle)
+    subtitle.textContent = registering
+      ? "Đăng ký khách hàng mới để đặt chỗ sạc."
+      : "Đăng nhập để bắt đầu hành trình.";
+  toggle.textContent = registering
+    ? "Đã có tài khoản? Quay lại đăng nhập"
+    : "Chưa có tài khoản? Đăng ký";
+  const activeForm = registering ? registerForm : loginForm;
+  activeForm.classList.remove("auth-anim");
+  void activeForm.offsetWidth;
+  activeForm.classList.add("auth-anim");
+  if (registering) registerForm.elements.identifier.focus();
+}
 $("#register-toggle").addEventListener("click", () => {
-  const form = $("#register-form");
-  form.hidden = !form.hidden;
-  if (!form.hidden) form.elements.identifier.focus();
+  setAuthMode($("#register-form").hidden);
 });
 $("#register-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1368,7 +1773,7 @@ $("#register-form").addEventListener("submit", async (event) => {
       $("#login-form").elements.identifier.value =
         form.elements.identifier.value;
       form.elements.password.value = "";
-      form.hidden = true;
+      setAuthMode(false);
       $("#login-error").textContent = "Đã tạo tài khoản. Bạn có thể đăng nhập.";
       $("#login-form").elements.password.focus();
     },
@@ -1383,13 +1788,15 @@ $("#login-form").addEventListener("submit", async (event) => {
   await runButton(event.currentTarget.querySelector("button"), async () => {
     try {
       const form = $("#login-form");
+      const loginName = form.elements.identifier.value.trim();
       const user = await api("/auth/login", {
         method: "POST",
         body: {
-          identifier: form.elements.identifier.value,
+          identifier: loginName,
           password: form.elements.password.value,
         },
       });
+      if (loginName) sessionStorage.setItem("tramsac_login_name", loginName);
       form.elements.password.value = "";
       await signInView(user);
     } catch (error) {
@@ -1405,12 +1812,43 @@ document.querySelectorAll("[data-sample]").forEach((el) =>
     form.elements.identifier.focus();
   }),
 );
-$("#logout").addEventListener("click", (event) =>
-  runButton(event.currentTarget, async () => {
-    await api("/auth/logout", { method: "POST" });
-    signOutView();
-  }),
-);
+function confirmLogout() {
+  let modal = $("#logout-confirm-dialog");
+  if (!modal) {
+    modal = h("dialog", {
+      id: "logout-confirm-dialog",
+      class: "confirm-dialog",
+      "aria-labelledby": "logout-confirm-title",
+    });
+    document.body.append(modal);
+  }
+  const stayBtn = h(
+    "button",
+    { type: "button", class: "button secondary", onclick: () => modal.close() },
+    "Ở lại",
+  );
+  const confirmBtn = button(
+    [icon("logout"), h("span", {}, "Đăng xuất")],
+    async () => {
+      await api("/auth/logout", { method: "POST" });
+      modal.close();
+      signOutView();
+    },
+    "danger-solid",
+  );
+  modal.replaceChildren(
+    h("span", { class: "confirm-icon-wrap", "aria-hidden": "true" }, icon("logout")),
+    h("h2", { id: "logout-confirm-title" }, "Đăng xuất tài khoản?"),
+    h(
+      "p",
+      { class: "muted" },
+      "Bạn sẽ cần đăng nhập lại để tiếp tục đặt chỗ và theo dõi phiên sạc.",
+    ),
+    h("footer", { class: "confirm-actions" }, stayBtn, confirmBtn),
+  );
+  if (!modal.open) modal.showModal();
+}
+$("#logout").addEventListener("click", () => confirmLogout());
 document
   .querySelectorAll("[data-tab]")
   .forEach((el) =>
@@ -1422,35 +1860,177 @@ $("#search-form").addEventListener("submit", (event) => {
     searchStations(),
   );
 });
-$("#locate").addEventListener("click", (event) =>
-  runButton(
-    event.currentTarget,
-    () =>
-      new Promise((resolve) => {
-        if (!navigator.geolocation) {
-          notify(
-            "Trình duyệt chưa hỗ trợ định vị. Bạn có thể nhập tọa độ.",
-            "error",
-          );
-          return resolve();
-        }
-        navigator.geolocation.getCurrentPosition(
-          (position) => {
-            $("#search-form").elements.lat.value = position.coords.latitude;
-            $("#search-form").elements.lng.value = position.coords.longitude;
-            resolve();
-          },
-          () => {
-            notify(
-              "Chưa lấy được vị trí. Hãy cho phép định vị hoặc nhập tọa độ của bạn.",
-              "error",
-            );
-            resolve();
-          },
-          { timeout: 10000 },
+function setSearchLocation(lat, lng, label) {
+  state.showAllStations = false;
+  const form = $("#search-form");
+  form.elements.lat.value = String(lat);
+  form.elements.lng.value = String(lng);
+  if (label) $("#location-label").textContent = label;
+}
+async function reverseGeocodeLabel(lat, lng) {
+  try {
+    const res = await fetch(
+      `/reverse-geocode?lat=${encodeURIComponent(lat)}&lng=${encodeURIComponent(lng)}`,
+    );
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.label) return data.label;
+    }
+  } catch {}
+  return `Vị trí của bạn (${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)})`;
+}
+function installLocationSearch() {
+  const input = $("#location-input");
+  if (!input) return;
+  let menu = null;
+  let timer = null;
+  function closeSuggestions() {
+    if (menu) {
+      menu.remove();
+      menu = null;
+    }
+  }
+  document.addEventListener("pointerdown", (e) => {
+    if (menu && !menu.contains(e.target) && e.target !== input) closeSuggestions();
+  });
+  window.addEventListener("scroll", closeSuggestions, true);
+  async function lookup(query, autoPick = false) {
+    const q = query.trim();
+    if (q.length < 2) {
+      closeSuggestions();
+      return false;
+    }
+    try {
+      const res = await fetch(`/geocode?q=${encodeURIComponent(q)}`);
+      if (!res.ok) return false;
+      const { items = [] } = await res.json();
+      if (!items.length) {
+        closeSuggestions();
+        if (autoPick) notify("Không tìm thấy địa chỉ này. Hãy thử nhập tên đường hoặc quận/huyện.", "error");
+        return false;
+      }
+      if (autoPick) {
+        const first = items[0];
+        setSearchLocation(first.lat, first.lng, first.label);
+        input.value = first.label;
+        closeSuggestions();
+        return true;
+      }
+      closeSuggestions();
+      const rect = input.closest(".location-input-box").getBoundingClientRect();
+      menu = h("div", { class: "custom-select-menu location-suggestions", role: "listbox" });
+      for (const item of items) {
+        menu.append(
+          h(
+            "button",
+            {
+              type: "button",
+              class: "custom-select-option location-suggestion-item",
+              onclick: () => {
+                setSearchLocation(item.lat, item.lng, item.label);
+                input.value = item.label;
+                closeSuggestions();
+                searchStations();
+              },
+            },
+            icon("pin"),
+            h("span", {}, item.label),
+          ),
         );
-      }),
-  ),
+      }
+      menu.style.left = `${Math.max(8, rect.left)}px`;
+      menu.style.width = `${Math.max(rect.width, 280)}px`;
+      menu.style.top = `${rect.bottom + 6}px`;
+      document.body.append(menu);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => lookup(input.value, false), 320);
+  });
+  input.addEventListener("keydown", async (e) => {
+    if (e.key === "Escape") closeSuggestions();
+    if (e.key === "Enter") {
+      e.preventDefault();
+      clearTimeout(timer);
+      const ok = await lookup(input.value, true);
+      if (ok) await searchStations();
+    }
+  });
+  $("#search-form").addEventListener(
+    "submit",
+    async (e) => {
+      state.showAllStations = false;
+      const q = input.value.trim();
+      if (q && q !== $("#location-label").textContent.trim()) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const ok = await lookup(q, true);
+        if (ok) await searchStations();
+      }
+    },
+    true,
+  );
+}
+$("#show-all-stations").addEventListener("click", (event) =>
+  runButton(event.currentTarget, async () => {
+    $("#notice").hidden = true;
+    state.showAllStations = true;
+    const form = $("#search-form");
+    if ($("#location-input")) $("#location-input").value = "";
+    form.elements.connectorType.value = "";
+    form.elements.connectorType.dispatchEvent(new Event("change", { bubbles: true }));
+    $("#location-label").textContent = "Toàn quốc (tất cả trạm)";
+    await searchStations();
+  }),
+);
+$("#locate").addEventListener("click", (event) =>
+  runButton(event.currentTarget, async () => {
+    $("#notice").hidden = true;
+    const applyLoc = async (lat, lng, presetLabel = "") => {
+      const place = presetLabel || (await reverseGeocodeLabel(lat, lng));
+      setSearchLocation(lat, lng, place);
+      if ($("#location-input")) $("#location-input").value = "";
+      await searchStations();
+    };
+    const tryIpLocate = async () => {
+      try {
+        const r = await fetch("/ip-locate");
+        if (r.ok) {
+          const d = await r.json();
+          if (Number.isFinite(d.lat) && Number.isFinite(d.lng)) {
+            await applyLoc(d.lat, d.lng, d.label || "");
+            return true;
+          }
+        }
+      } catch {}
+      return false;
+    };
+    if (!navigator.geolocation) {
+      if (!(await tryIpLocate())) {
+        notify("Trình duyệt chưa hỗ trợ định vị. Bạn có thể nhập địa chỉ để tìm.", "error");
+      }
+      return;
+    }
+    await new Promise((resolve) => {
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          await applyLoc(position.coords.latitude, position.coords.longitude);
+          resolve();
+        },
+        async () => {
+          if (!(await tryIpLocate())) {
+            notify("Chưa lấy được vị trí từ thiết bị. Bạn có thể nhập địa chỉ để tìm.", "error");
+          }
+          resolve();
+        },
+        { enableHighAccuracy: false, timeout: 7000, maximumAge: 300000 },
+      );
+    });
+  }),
 );
 $("#booking-filter").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1490,6 +2070,417 @@ document.addEventListener("visibilitychange", () => {
 const start = Math.ceil((Date.now() + 60000) / 1800000) * 1800000;
 $("#search-form").elements.startAt.value = localTime(start);
 $("#search-form").elements.endAt.value = localTime(start + 1800000);
+function installCustomSelects() {
+  let activeMenu = null;
+  let activeTrigger = null;
+  function closeMenu() {
+    if (activeMenu) {
+      activeMenu.remove();
+      activeMenu = null;
+    }
+    if (activeTrigger) {
+      activeTrigger.setAttribute("aria-expanded", "false");
+      activeTrigger.classList.remove("is-open");
+      activeTrigger = null;
+    }
+  }
+  document.addEventListener("pointerdown", (e) => {
+    if (
+      activeMenu &&
+      !activeMenu.contains(e.target) &&
+      !activeTrigger?.contains(e.target)
+    ) {
+      closeMenu();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeMenu();
+  });
+  window.addEventListener("resize", closeMenu);
+  window.addEventListener("scroll", closeMenu, true);
+
+  function upgradeAll(root = document) {
+    for (const select of root.querySelectorAll("select")) {
+      if (select.dataset.upgraded) continue;
+      select.dataset.upgraded = "1";
+      const labelSpan = h("span", { class: "custom-select-value" });
+      const trigger = h(
+        "button",
+        {
+          type: "button",
+          class: "custom-select-trigger",
+          "aria-haspopup": "listbox",
+          "aria-expanded": "false",
+        },
+        labelSpan,
+        icon("chevron-down"),
+      );
+      function syncLabel() {
+        const selected = select.options[select.selectedIndex];
+        labelSpan.textContent = selected ? selected.textContent : "";
+      }
+      syncLabel();
+      select.classList.add("native-select-hidden");
+      select.after(trigger);
+      select.addEventListener("change", syncLabel);
+      new MutationObserver(syncLabel).observe(select, {
+        childList: true,
+        subtree: true,
+      });
+      trigger.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (activeTrigger === trigger) {
+          closeMenu();
+          return;
+        }
+        closeMenu();
+        const rect = trigger.getBoundingClientRect();
+        const menu = h("div", { class: "custom-select-menu", role: "listbox" });
+        for (const opt of select.options) {
+          const isSelected = opt.value === select.value;
+          const item = h(
+            "button",
+            {
+              type: "button",
+              role: "option",
+              class: `custom-select-option${isSelected ? " is-selected" : ""}`,
+              "aria-selected": String(isSelected),
+              onclick: () => {
+                select.value = opt.value;
+                syncLabel();
+                select.dispatchEvent(new Event("change", { bubbles: true }));
+                closeMenu();
+              },
+            },
+            h("span", {}, opt.textContent),
+            isSelected ? icon("check") : null,
+          );
+          menu.append(item);
+        }
+        menu.style.left = `${Math.max(8, rect.left)}px`;
+        menu.style.width = `${Math.max(rect.width, 190)}px`;
+        const spaceBelow = window.innerHeight - rect.bottom - 12;
+        if (spaceBelow < 220 && rect.top > spaceBelow) {
+          menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+        } else {
+          menu.style.top = `${rect.bottom + 6}px`;
+        }
+        document.body.append(menu);
+        trigger.setAttribute("aria-expanded", "true");
+        trigger.classList.add("is-open");
+        activeMenu = menu;
+        activeTrigger = trigger;
+      });
+    }
+  }
+  upgradeAll(document);
+  new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node instanceof Element) {
+          if (node.tagName === "SELECT") upgradeAll(node.parentElement || document);
+          else if (node.querySelector("select")) upgradeAll(node);
+        }
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+}
+function installPasswordToggles() {
+  for (const input of document.querySelectorAll('input[type="password"]')) {
+    if (input.dataset.pwToggle) continue;
+    input.dataset.pwToggle = "1";
+    const wrap = h("div", { class: "password-field" });
+    const toggleBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "password-toggle",
+        "aria-label": "Hiện mật khẩu",
+        "aria-pressed": "false",
+      },
+      icon("eye"),
+    );
+    toggleBtn.addEventListener("click", () => {
+      const showing = input.type === "password";
+      input.type = showing ? "text" : "password";
+      toggleBtn.setAttribute("aria-pressed", String(showing));
+      toggleBtn.setAttribute("aria-label", showing ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+      toggleBtn.replaceChildren(icon(showing ? "eye-off" : "eye"));
+      input.focus();
+    });
+    input.before(wrap);
+    wrap.append(input, toggleBtn);
+  }
+}
+function installHeroVideoLoop() {
+  const vids = [...document.querySelectorAll(".hero-video-stage .hero-vid")];
+  if (vids.length < 2) return;
+  let active = 0;
+  let fading = false;
+  const fadeLead = 0.85;
+  function swap() {
+    if (fading) return;
+    fading = true;
+    const next = 1 - active;
+    vids[next].currentTime = 0;
+    vids[next].play().catch(() => {});
+    vids[next].classList.add("is-active");
+    vids[active].classList.remove("is-active");
+    const prev = active;
+    active = next;
+    setTimeout(() => {
+      vids[prev].pause();
+      vids[prev].currentTime = 0;
+      fading = false;
+    }, 850);
+  }
+  vids.forEach((v, idx) => {
+    v.playbackRate = 0.85;
+    v.addEventListener("timeupdate", () => {
+      if (idx === active && v.duration && v.duration - v.currentTime <= fadeLead) {
+        swap();
+      }
+    });
+    v.addEventListener("ended", () => {
+      if (idx === active) swap();
+    });
+  });
+  vids[0].play().catch(() => {});
+}
+function installCustomDatePickers() {
+  let activePopover = null;
+  let activeTrigger = null;
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const fmtDisplay = (val) =>
+    val && /^\d{4}-\d{2}-\d{2}$/.test(val)
+      ? val.split("-").reverse().join("/")
+      : "";
+  const todayStr = () => {
+    const d = new Date(Date.now() + 7 * 3600000);
+    return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  };
+  function closePopover() {
+    if (activePopover) {
+      activePopover.remove();
+      activePopover = null;
+    }
+    if (activeTrigger) {
+      activeTrigger.setAttribute("aria-expanded", "false");
+      activeTrigger.classList.remove("is-open");
+      activeTrigger = null;
+    }
+  }
+  document.addEventListener("pointerdown", (e) => {
+    if (
+      activePopover &&
+      !activePopover.contains(e.target) &&
+      !activeTrigger?.contains(e.target)
+    ) {
+      closePopover();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closePopover();
+  });
+  window.addEventListener("resize", closePopover);
+  window.addEventListener("scroll", closePopover, true);
+
+  function upgradeDates(root = document) {
+    for (const input of root.querySelectorAll('input[type="date"]')) {
+      if (input.dataset.dateUpgraded) continue;
+      input.dataset.dateUpgraded = "1";
+      const valSpan = h("span", { class: "custom-date-text" });
+      const trigger = h(
+        "button",
+        {
+          type: "button",
+          class: "date-trigger custom-date-trigger",
+          "aria-haspopup": "dialog",
+          "aria-expanded": "false",
+        },
+        valSpan,
+        icon("calendar"),
+      );
+      function syncText() {
+        const text = fmtDisplay(input.value);
+        valSpan.textContent = text || "Chọn ngày";
+        valSpan.classList.toggle("is-placeholder", !text);
+      }
+      syncText();
+      input.classList.add("native-select-hidden");
+      input.after(trigger);
+      input.addEventListener("change", syncText);
+
+      trigger.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (activeTrigger === trigger) {
+          closePopover();
+          return;
+        }
+        closePopover();
+        const today = todayStr();
+        const base =
+          input.value && /^\d{4}-\d{2}-\d{2}$/.test(input.value)
+            ? input.value
+            : today;
+        let [viewYear, viewMonth] = base.split("-").map(Number);
+        const pop = h("div", { class: "custom-date-popover", role: "dialog" });
+
+        function renderMonth() {
+          const firstDow = (new Date(Date.UTC(viewYear, viewMonth - 1, 1)).getUTCDay() + 6) % 7;
+          const daysInMonth = new Date(Date.UTC(viewYear, viewMonth, 0)).getUTCDate();
+          const prevMonthDays = new Date(Date.UTC(viewYear, viewMonth - 1, 0)).getUTCDate();
+          const grid = h("div", { class: "cdp-grid" });
+          for (const wd of ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]) {
+            grid.append(h("span", { class: "cdp-wd" }, wd));
+          }
+          const cells = [];
+          for (let i = firstDow - 1; i >= 0; i--) {
+            const d = prevMonthDays - i;
+            const m = viewMonth === 1 ? 12 : viewMonth - 1;
+            const y = viewMonth === 1 ? viewYear - 1 : viewYear;
+            cells.push({ y, m, d, outside: true });
+          }
+          for (let d = 1; d <= daysInMonth; d++) {
+            cells.push({ y: viewYear, m: viewMonth, d, outside: false });
+          }
+          while (cells.length % 7 !== 0) {
+            const idx = cells.length - (firstDow + daysInMonth) + 1;
+            const m = viewMonth === 12 ? 1 : viewMonth + 1;
+            const y = viewMonth === 12 ? viewYear + 1 : viewYear;
+            cells.push({ y, m, d: idx, outside: true });
+          }
+          for (const cell of cells) {
+            const iso = `${cell.y}-${pad2(cell.m)}-${pad2(cell.d)}`;
+            const isSelected = input.value === iso;
+            const isToday = today === iso;
+            grid.append(
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: `cdp-day${cell.outside ? " is-out" : ""}${isToday ? " is-today" : ""}${isSelected ? " is-selected" : ""}`,
+                  onclick: () => {
+                    input.value = iso;
+                    syncText();
+                    input.dispatchEvent(new Event("change", { bubbles: true }));
+                    closePopover();
+                  },
+                },
+                String(cell.d),
+              ),
+            );
+          }
+          pop.replaceChildren(
+            h(
+              "div",
+              { class: "cdp-head" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "cdp-nav",
+                  "aria-label": "Tháng trước",
+                  onclick: () => {
+                    viewMonth -= 1;
+                    if (viewMonth < 1) {
+                      viewMonth = 12;
+                      viewYear -= 1;
+                    }
+                    renderMonth();
+                  },
+                },
+                "‹",
+              ),
+              h("strong", { class: "cdp-title" }, `Tháng ${viewMonth}, ${viewYear}`),
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "cdp-nav",
+                  "aria-label": "Tháng sau",
+                  onclick: () => {
+                    viewMonth += 1;
+                    if (viewMonth > 12) {
+                      viewMonth = 1;
+                      viewYear += 1;
+                    }
+                    renderMonth();
+                  },
+                },
+                "›",
+              ),
+            ),
+            grid,
+            h(
+              "div",
+              { class: "cdp-foot" },
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "cdp-foot-btn",
+                  onclick: () => {
+                    input.value = "";
+                    syncText();
+                    input.dispatchEvent(new Event("change", { bubbles: true }));
+                    closePopover();
+                  },
+                },
+                "Xóa",
+              ),
+              h(
+                "button",
+                {
+                  type: "button",
+                  class: "cdp-foot-btn is-accent",
+                  onclick: () => {
+                    input.value = today;
+                    syncText();
+                    input.dispatchEvent(new Event("change", { bubbles: true }));
+                    closePopover();
+                  },
+                },
+                "Hôm nay",
+              ),
+            ),
+          );
+        }
+        renderMonth();
+        const rect = trigger.getBoundingClientRect();
+        pop.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 310))}px`;
+        const spaceBelow = window.innerHeight - rect.bottom - 12;
+        if (spaceBelow < 330 && rect.top > spaceBelow) {
+          pop.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+        } else {
+          pop.style.top = `${rect.bottom + 6}px`;
+        }
+        document.body.append(pop);
+        trigger.setAttribute("aria-expanded", "true");
+        trigger.classList.add("is-open");
+        activePopover = pop;
+        activeTrigger = trigger;
+      });
+    }
+  }
+  upgradeDates(document);
+  new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      for (const node of m.addedNodes) {
+        if (node instanceof Element) {
+          if (node.matches?.('input[type="date"]')) upgradeDates(node.parentElement || document);
+          else if (node.querySelector?.('input[type="date"]')) upgradeDates(node);
+        }
+      }
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+}
+const mainSearchPicker = installBookingPicker($("#search-form"), { h, icon, localTime, toIso });
+installCustomSelects();
+installCustomDatePickers();
+installPasswordToggles();
+installHeroVideoLoop();
+installLocationSearch();
 (async () => {
   try {
     await signInView(await api("/auth/me"));
