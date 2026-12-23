@@ -163,7 +163,7 @@ export async function migrate(pool) {
     await rows(
       c,
       `INSERT IGNORE INTO station(station_id,name,address,latitude,longitude) VALUES
-      ('station-1','Trạm sạc Quận 1','12 Nguyễn Huệ, Quận 1, TP.HCM',10.7731,106.7030),
+      ('station-1','Trạm sạc VF988 Quy Nhơn Nam','29 Trần Văn Ơn, Quy Nhơn Nam, Gia Lai',13.7559,109.2155),
       ('station-2','Trạm sạc Thủ Đức','1 Võ Văn Ngân, Thủ Đức, TP.HCM',10.8505,106.7717)`,
     );
     await rows(

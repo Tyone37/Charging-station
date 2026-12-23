@@ -368,6 +368,136 @@ export function createApp({
     );
     reply(req, res, result);
   });
+  const fallbackPlaces = [
+    { label: "29 Trần Văn Ơn, Quy Nhơn Nam, Gia Lai", lat: 13.7559, lng: 109.2155 },
+    { label: "Quy Nhơn Nam, Gia Lai", lat: 13.7563, lng: 109.2152 },
+    { label: "Nguyễn Huệ, Quận 1, TP.HCM", lat: 10.7745, lng: 106.7035 },
+    { label: "Trung tâm Quận 1, TP.HCM", lat: 10.7769, lng: 106.7009 },
+    { label: "Võ Văn Ngân, TP. Thủ Đức, TP.HCM", lat: 10.8506, lng: 106.7719 },
+    { label: "TP. Thủ Đức, TP.HCM", lat: 10.8491, lng: 106.7537 },
+    { label: "Quận Bình Thạnh, TP.HCM", lat: 10.8106, lng: 106.7091 },
+    { label: "Quận 7, TP.HCM", lat: 10.734, lng: 106.7218 },
+    { label: "Sân bay Tân Sơn Nhất, Tân Bình, TP.HCM", lat: 10.8185, lng: 106.6588 },
+    { label: "TP. Quy Nhơn, Bình Định", lat: 13.7829, lng: 109.2197 },
+    { label: "TP. Nha Trang, Khánh Hòa", lat: 12.2388, lng: 109.1967 },
+    { label: "Quận Hải Châu, Đà Nẵng", lat: 16.0678, lng: 108.2208 },
+    { label: "TP. Huế, Thừa Thiên Huế", lat: 16.4637, lng: 107.5909 },
+    { label: "Quận Hoàn Kiếm, Hà Nội", lat: 21.0285, lng: 105.8542 },
+    { label: "TP. Hải Phòng", lat: 20.8449, lng: 106.6881 },
+    { label: "TP. Cần Thơ", lat: 10.0452, lng: 105.7469 },
+    { label: "TP. Đà Lạt, Lâm Đồng", lat: 11.9404, lng: 108.4583 },
+    { label: "TP. Vũng Tàu, Bà Rịa - Vũng Tàu", lat: 10.346, lng: 107.0843 },
+    { label: "TP. Biên Hòa, Đồng Nai", lat: 10.9574, lng: 106.8427 },
+  ];
+  const nearestFallback = (lat, lng) => {
+    let best = null;
+    let bestD = Infinity;
+    for (const p of fallbackPlaces) {
+      const d = (p.lat - lat) ** 2 + (p.lng - lng) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best && bestD < 0.5 ? best.label : "Vị trí hiện tại của bạn";
+  };
+  const foldVi = (s) =>
+    String(s || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/đ/gi, "d")
+      .toLowerCase()
+      .trim();
+  app.get("/geocode", async (req, res) => {
+    const q = String(req.query.q || "").trim();
+    if (q.length < 2) return res.json({ items: [] });
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=vn&limit=5&addressdetails=1&q=${encodeURIComponent(q)}`;
+      const r = await fetch(url, {
+        headers: {
+          "User-Agent": "TramSac-WebGateway/1.0",
+          "Accept-Language": "vi,en;q=0.8",
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        const items = (Array.isArray(data) ? data : []).map((d) => ({
+          label: d.display_name,
+          lat: Number(d.lat),
+          lng: Number(d.lon),
+        }));
+        if (items.length) return res.json({ items });
+      }
+    } catch {}
+    const needle = foldVi(q);
+    const matched = fallbackPlaces.filter((p) => foldVi(p.label).includes(needle));
+    return res.json({ items: matched.slice(0, 5) });
+  });
+  app.get("/reverse-geocode", async (req, res) => {
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng))
+      return res.status(400).json({ label: "" });
+    try {
+      const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lng)}&localityLanguage=vi`;
+      const r = await fetch(bdcUrl, { signal: AbortSignal.timeout(4000) });
+      if (r.ok) {
+        const d = await r.json();
+        const parts = [
+          d.locality,
+          d.city && d.city !== d.locality ? d.city : "",
+          d.principalSubdivision && d.principalSubdivision !== d.city
+            ? d.principalSubdivision
+            : "",
+        ].filter(Boolean);
+        if (parts.length) return res.json({ label: parts.join(", ") });
+      }
+    } catch {}
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=16&addressdetails=1`;
+      const r = await fetch(url, {
+        headers: {
+          "User-Agent": "TramSac-WebGateway/1.0",
+          "Accept-Language": "vi,en;q=0.8",
+        },
+        signal: AbortSignal.timeout(4500),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        const a = d.address || {};
+        const parts = [
+          a.road || a.pedestrian || a.neighbourhood,
+          a.suburb || a.quarter || a.city_district || a.town || a.county,
+          a.city || a.state,
+        ].filter(Boolean);
+        const label = parts.length ? parts.join(", ") : d.display_name;
+        if (label) return res.json({ label });
+      }
+    } catch {}
+    return res.json({ label: nearestFallback(lat, lng) });
+  });
+  app.get("/ip-locate", async (_req, res) => {
+    try {
+      const r = await fetch("https://ipwho.is/", {
+        signal: AbortSignal.timeout(4500),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        if (d.success !== false && Number.isFinite(Number(d.latitude)) && Number.isFinite(Number(d.longitude))) {
+          const lat = Number(d.latitude);
+          const lng = Number(d.longitude);
+          const parts = [d.city, d.region && d.region !== d.city ? d.region : ""].filter(Boolean);
+          return res.json({
+            lat,
+            lng,
+            label: parts.length ? parts.join(", ") : nearestFallback(lat, lng),
+          });
+        }
+      }
+    } catch {}
+    return res.status(503).json({ error: "IP_LOCATE_UNAVAILABLE" });
+  });
   app.use(express.static(publicDir, { index: "index.html", maxAge: 0 }));
   app.use((req, res) =>
     error(req, res, 404, "NOT_FOUND", "Không tìm thấy tài nguyên."),

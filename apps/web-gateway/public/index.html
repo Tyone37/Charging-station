@@ -3,14 +3,19 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#175c42" />
+    <meta name="theme-color" content="#007c70" />
     <title>Trạm Sạc · Đặt chỗ cho hành trình</title>
+    <script src="theme.js"></script>
     <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="manrope-teal.css" />
+    <link rel="stylesheet" href="shell.css" />
+    <link rel="stylesheet" href="booking.css" />
     <script src="app.js" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Đến nội dung chính</a>
     <header class="topbar">
+      <nav class="top-dock" aria-label="Trạm Sạc">
       <a class="brand" href="/" aria-label="Trạm Sạc — trang chủ">
         <span class="brand-icon" aria-hidden="true"
           ><svg class="ui-icon"><use href="./assets/icons.svg#bolt"></use></svg
@@ -20,15 +25,47 @@
       <span class="demo-badge"
         ><span aria-hidden="true"></span>Mô phỏng dịch vụ sạc</span
       >
+      <div hidden role="group" class="tabs" aria-label="Điều hướng chính">
+            <button data-tab="explore" class="active" type="button">
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#search"></use></svg
+              >Tìm trạm sạc
+            </button>
+            <button data-tab="bookings" type="button">
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#calendar"></use></svg
+              >Lượt đặt của tôi
+            </button>
+            <button data-tab="operator" type="button" hidden>
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#station"></use></svg
+              >Giá dịch vụ
+            </button>
+            <button data-tab="sales" type="button" hidden>
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#receipt"></use></svg
+              >Tra cứu giao dịch
+            </button>
+          </div>
+      <button id="theme-toggle" class="button secondary theme-toggle" type="button" aria-label="Chuyển sang giao diện tối" aria-pressed="false"><img width="34" height="34" alt="" /></button>
       <div id="account" class="account" hidden>
         <span class="account-avatar" aria-hidden="true"
-          ><svg class="ui-icon"><use href="./assets/icons.svg#user"></use></svg
+          ><img
+            src="./assets/avatar-3d.jpg"
+            alt=""
+            class="account-avatar-img"
+            width="38"
+            height="38"
+          /><span class="account-status-dot"></span
         ></span>
-        <span id="account-name"></span>
+        <span id="account-name" class="account-info"></span>
         <button id="logout" class="button ghost small" type="button">
-          Đăng xuất
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="./assets/icons.svg#logout"></use></svg
+          ><span>Đăng xuất</span>
         </button>
       </div>
+      </nav>
     </header>
     <main id="main" tabindex="-1">
       <section
@@ -38,6 +75,9 @@
       >
         <div class="login-story">
           <div class="login-story-copy">
+            <span class="login-story-kicker"
+              ><span class="neon-pulse-dot" aria-hidden="true"></span>NĂNG LƯỢNG XANH · SẠC NHANH DC</span
+            >
             <h1 id="login-heading">Một chỗ sạc,<br />sẵn cho hành trình.</h1>
             <p>
               Tìm trạm phù hợp, đặt chỗ trước và thanh toán phiên sạc trong cùng
@@ -46,10 +86,10 @@
           </div>
           <div class="charge-art" aria-hidden="true">
             <img
-              src="./assets/charging-scene.svg"
-              alt=""
-              width="860"
-              height="500"
+              src="./assets/vf9-login-hero.jpg"
+              alt="VinFast VF9 tại trụ sạc nhanh"
+              width="1280"
+              height="960"
             />
           </div>
           <div class="story-footer">
@@ -71,6 +111,7 @@
           </div>
         </div>
         <div class="login-card">
+          <span class="login-card-kicker">CỔNG ĐẶT CHỖ TRẠMSẠC</span>
           <h2>Chào bạn,</h2>
           <p class="muted">Đăng nhập để bắt đầu hành trình.</p>
           <form id="login-form">
@@ -114,6 +155,9 @@
               <button class="sample" type="button" data-sample="manager">
                 Quản lý trạm
               </button>
+              <button class="sample" type="button" data-sample="admin">
+                Quản trị viên
+              </button>
             </div>
             <small
               >Mật khẩu mẫu: <strong>Demo123!</strong><br />Thiết bị và thanh
@@ -123,40 +167,7 @@
         </div>
       </section>
       <section id="app-view" class="app-layout" hidden>
-        <aside class="workspace-rail" aria-label="Không gian làm việc">
-          <nav class="tabs" aria-label="Điều hướng chính">
-            <button data-tab="explore" class="active" type="button">
-              <svg class="ui-icon" aria-hidden="true">
-                <use href="./assets/icons.svg#search"></use></svg
-              >Tìm trạm sạc
-            </button>
-            <button data-tab="bookings" type="button">
-              <svg class="ui-icon" aria-hidden="true">
-                <use href="./assets/icons.svg#calendar"></use></svg
-              >Lượt đặt của tôi
-            </button>
-            <button data-tab="operator" type="button" hidden>
-              <svg class="ui-icon" aria-hidden="true">
-                <use href="./assets/icons.svg#station"></use></svg
-              >Giá dịch vụ
-            </button>
-            <button data-tab="sales" type="button" hidden>
-              <svg class="ui-icon" aria-hidden="true">
-                <use href="./assets/icons.svg#receipt"></use></svg
-              >Tra cứu giao dịch
-            </button>
-          </nav>
-          <div class="rail-note">
-            <svg class="ui-icon" aria-hidden="true">
-              <use href="./assets/icons.svg#clock"></use>
-            </svg>
-            <p>
-              Giờ Việt Nam<span
-                >Lượt đặt và giao dịch hiển thị theo UTC+7.</span
-              >
-            </p>
-          </div>
-        </aside>
+
         <div class="workspace-content">
           <div
             id="notice"
@@ -166,7 +177,31 @@
             hidden
           ></div>
           <section id="explore-panel" class="panel">
-            <div class="page-heading">
+<div class="explore-intro">
+  <div class="journey-hero">
+    <div class="journey-copy">
+      <h2>Sạc thông minh.<br /><span>Bứt phá mọi hành trình.</span></h2>
+      <p>Đặt cổng trước trong vài giây, theo dõi công suất trực tiếp<br class="desktop-break" /> và thanh toán không chạm trên cùng một nền tảng.</p>
+      <div class="hero-cta-row">
+        <button id="hero-find" class="button hero-cta" type="button">Đặt chỗ sạc ngay</button>
+      </div>
+    </div>
+    <div class="hero-video-stage" aria-hidden="true">
+      <video class="station-hero hero-vid is-active" src="./assets/vf9-hero-banner.mp4" poster="./assets/vf9-hero-banner.jpg" autoplay muted playsinline preload="auto"></video>
+      <video class="station-hero hero-vid" src="./assets/vf9-hero-banner.mp4" poster="./assets/vf9-hero-banner.jpg" muted playsinline preload="auto"></video>
+    </div>
+  </div>
+  <aside class="journey-guide" aria-label="Hướng dẫn đặt chỗ">
+    <span class="guide-label">QUY TRÌNH NHANH GỌN</span>
+    <h3>3 bước nạp năng lượng.</h3>
+    <ol>
+      <li><span>01</span><div><strong>Chọn trạm &amp; khung giờ</strong><p>Lọc cổng phù hợp và khoảng cách gần nhất.</p></div></li>
+      <li><span>02</span><div><strong>Giữ chỗ trước khi đến</strong><p>Chủ động lịch sạc từ 30 đến 120 phút.</p></div></li>
+      <li><span>03</span><div><strong>Sạc &amp; thanh toán gọn</strong><p>Theo dõi tiến độ và chốt phiên ngay tại app.</p></div></li>
+    </ol>
+  </aside>
+</div>
+<div class="page-heading">
               <div>
                 <h1>Tìm chỗ sạc cho xe</h1>
                 <p class="muted">
@@ -179,88 +214,97 @@
                 >Giờ Việt Nam · UTC+7</span
               >
             </div>
-            <form id="search-form" class="search-card">
-              <div class="form-grid">
-                <label
-                  >Bắt đầu<input
-                    name="startAt"
-                    type="datetime-local"
-                    step="1800"
-                    required
-                /></label>
-                <label
-                  >Kết thúc<input
-                    name="endAt"
-                    type="datetime-local"
-                    step="1800"
-                    required
-                /></label>
-                <label
-                  >Chuẩn cổng<select name="connectorType">
-                    <option value="">Tất cả chuẩn cổng</option>
-                    <option value="CCS2">CCS2</option>
-                    <option value="TYPE2">Type 2</option>
-                    <option value="CHADEMO">CHAdeMO</option>
-                  </select></label
-                >
-                <label
-                  >Bán kính (km)<input
-                    name="radiusKm"
-                    type="number"
-                    value="20"
-                    min="0.1"
-                    max="200"
-                    step="0.1"
-                    required
-                /></label>
-              </div>
-              <div class="search-bottom">
-                <details class="location-fields">
-                  <summary>
-                    <svg class="ui-icon" aria-hidden="true">
-                      <use href="./assets/icons.svg#pin"></use></svg
-                    >Tọa độ tìm kiếm
-                  </summary>
-                  <div class="location-grid">
+            <form id="search-form" class="search-card search-card-neon">
+              <div class="search-neon-layout">
+                <div class="search-neon-fields">
+                  <div class="form-grid">
                     <label
-                      >Vĩ độ<input
-                        name="lat"
-                        type="number"
-                        value="10.7769"
-                        min="-90"
-                        max="90"
-                        step="any"
+                      >Bắt đầu<input
+                        name="startAt"
+                        type="datetime-local"
+                        step="1800"
                         required
                     /></label>
                     <label
-                      >Kinh độ<input
-                        name="lng"
+                      >Kết thúc<input
+                        name="endAt"
+                        type="datetime-local"
+                        step="1800"
+                        required
+                    /></label>
+                    <label
+                      >Chuẩn cổng<select name="connectorType">
+                        <option value="">Tất cả chuẩn cổng</option>
+                        <option value="CCS2">CCS2</option>
+                        <option value="TYPE2">Type 2</option>
+                        <option value="CHADEMO">CHAdeMO</option>
+                      </select></label
+                    >
+                    <label
+                      >Bán kính (km)<input
+                        name="radiusKm"
                         type="number"
-                        value="106.7009"
-                        min="-180"
-                        max="180"
-                        step="any"
+                        value="20"
+                        min="0.1"
+                        max="200"
+                        step="0.1"
                         required
                     /></label>
                   </div>
-                </details>
-                <div class="search-actions">
-                  <button type="button" id="locate" class="button secondary">
+                  <div class="search-bottom search-bottom-location">
+                    <div class="location-search-wrap">
+                      <input name="lat" type="hidden" value="13.7559" />
+                      <input name="lng" type="hidden" value="109.2155" />
+                      <div class="location-input-box">
+                        <svg class="ui-icon" aria-hidden="true">
+                          <use href="./assets/icons.svg#pin"></use></svg
+                        ><input
+                          id="location-input"
+                          type="search"
+                          autocomplete="off"
+                          placeholder="Nhập địa chỉ, quận hoặc địa điểm cần tìm..."
+                          aria-label="Nhập địa chỉ tìm kiếm"
+                        />
+                      </div>
+                      <div id="location-active-pill" class="location-active-pill" aria-live="polite">
+                        <span class="location-pill-dot" aria-hidden="true"></span>
+                        <span class="location-pill-prefix">Khu vực:</span>
+                        <strong id="location-label">Quy Nhơn Nam, Gia Lai</strong>
+                      </div>
+                    </div>
+                    <div class="search-actions">
+                      <button type="button" id="show-all-stations" class="button secondary">
+                        <svg class="ui-icon" aria-hidden="true">
+                          <use href="./assets/icons.svg#station"></use></svg
+                        >Tất cả trạm
+                      </button>
+                      <button type="button" id="locate" class="button secondary">
+                        <svg class="ui-icon" aria-hidden="true">
+                          <use href="./assets/icons.svg#locate"></use></svg
+                        >Dùng vị trí của tôi
+                      </button>
+                      <button type="submit" class="button primary neon-submit">
+                        <svg class="ui-icon" aria-hidden="true">
+                          <use href="./assets/icons.svg#search"></use></svg
+                        >Tìm trạm
+                      </button>
+                    </div>
+                  </div>
+                  <p class="hint">
                     <svg class="ui-icon" aria-hidden="true">
-                      <use href="./assets/icons.svg#locate"></use></svg
-                    >Dùng vị trí của tôi
-                  </button>
-                  <button type="submit" class="button primary">
-                    <svg class="ui-icon" aria-hidden="true">
-                      <use href="./assets/icons.svg#search"></use></svg
-                    >Tìm trạm
-                  </button>
+                      <use href="./assets/icons.svg#clock"></use></svg
+                    ><span>Đặt trước tối đa 7 ngày, mỗi lượt 30–120 phút. Chọn giờ bắt đầu và kết thúc vào phút 00 hoặc 30.</span>
+                  </p>
+                </div>
+                <div class="search-neon-visual" aria-hidden="true">
+                  <img
+                    src="./assets/search-neon-3d.jpg"
+                    alt=""
+                    class="search-3d-img"
+                    loading="lazy"
+                  />
                 </div>
               </div>
-              <p class="hint">
-                Đặt trước tối đa 7 ngày, mỗi lượt 30–120 phút. Chọn giờ bắt đầu
-                và kết thúc vào phút 00 hoặc 30.
-              </p>
             </form>
             <div class="section-heading">
               <h2>
@@ -366,7 +410,6 @@
     </main>
     <footer class="footer">
       <span>TrạmSạc · Đặt chỗ, sạc và thanh toán</span>
-      <span>Môi trường mô phỏng</span>
     </footer>
     <dialog id="detail-dialog" aria-labelledby="dialog-title">
       <div class="dialog-header">
