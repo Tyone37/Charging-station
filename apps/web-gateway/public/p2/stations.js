@@ -152,17 +152,28 @@ export async function stations(context) {
 
   function restoreJob(job, stationId) {
     stopPoll();
-    u.confirm(
+    u.dialog(
       "Phục vụ lại",
-      "Chỉ xác nhận khi đã kiểm tra thiết bị. Hệ thống vẫn yêu cầu tín hiệu mới và đủ chứng cứ bàn giao.",
-      async (reason) => {
-        await u.post(`/operator/maintenance/${enc(job.jobId)}/restore`, {
-          expectedVersion: job.version,
-          reason,
-        });
-        await refresh();
-        await detail(stationId);
-      },
+      u.actions(
+        u.button("← Quay lại", () => detail(stationId), "secondary small"),
+      ),
+      u.note(
+        "Chỉ xác nhận khi đã kiểm tra thiết bị. Hệ thống vẫn yêu cầu tín hiệu mới và đủ chứng cứ bàn giao.",
+        true,
+      ),
+      u.form(
+        [u.reason()],
+        "Xác nhận",
+        async (f) => {
+          await u.post(`/operator/maintenance/${enc(job.jobId)}/restore`, {
+            expectedVersion: job.version,
+            reason: u.value(f, "reason"),
+          });
+          await refresh();
+          await detail(stationId);
+          u.notify("Đã cập nhật.");
+        },
+      ),
     );
   }
 
@@ -229,6 +240,9 @@ export async function stations(context) {
           stopPoll();
           u.dialog(
             "Thông tin trạm",
+            u.actions(
+              u.button("← Quay lại", () => detail(id), "secondary small"),
+            ),
             u.form(
               [...metadataFields(station), u.reason()],
               "Lưu thông tin",
@@ -260,6 +274,7 @@ export async function stations(context) {
               await refresh();
               await detail(id);
             },
+            () => detail(id),
           );
         }),
       );
@@ -314,10 +329,17 @@ export async function stations(context) {
 
           const portCard = u.card(
             port.label || port.code,
-            `${port.connectorType} · ${Number(port.ratedPowerW) / 1000} kW · ${port.sourceId}/${port.deviceId}`,
+            null,
             h(
               "div",
-              { class: "p2-signal-row" },
+              { class: "p2-spec-chips" },
+              h("span", { class: "p2-spec-chip" }, port.connectorType),
+              h("span", { class: "p2-spec-chip" }, `${Number(port.ratedPowerW) / 1000} kW`),
+              h("span", { class: "p2-spec-chip" }, `${port.sourceId}/${port.deviceId}`),
+            ),
+            h(
+              "div",
+              { class: "p2-signal-row", style: "margin-top:10px" },
               h("span", {
                 class: `p2-signal-dot ${connected ? "is-ok" : "is-off"}`,
               }),
@@ -334,44 +356,55 @@ export async function stations(context) {
                 ? u.button(
                     "Phục vụ lại cổng",
                     () => restoreJob(portJob, id),
-                    "primary",
+                    "primary small",
                   )
-                : port.serviceStatus !== "AVAILABLE" && !portJob && !parentPaused
+                : port.serviceStatus !== "AVAILABLE" && !portJob
                   ? u.button(
                       "Bật phục vụ cổng",
                       () =>
                         activate("ports", port.portId, port.version, () =>
                           detail(id),
                         ),
-                      "primary",
+                      "primary small",
                     )
                   : null,
-              u.button("Sửa tên cổng", () =>
-                rename("ports", port.portId, port, () => detail(id)),
+              u.button(
+                "Sửa tên cổng",
+                () => rename("ports", port.portId, port, () => detail(id)),
+                "secondary small",
               ),
-              u.button("Thông số / bảo trì", () => {
-                stopPoll();
-                beginChange(
-                  context,
-                  {
-                    type: "PORT",
-                    id: port.portId,
-                    version: port.version,
-                    stationId: id,
-                    ...port,
-                  },
-                  async () => {
-                    await refresh();
-                    await detail(id);
-                  },
-                );
-              }),
+              u.button(
+                "Thông số / bảo trì",
+                () => {
+                  stopPoll();
+                  beginChange(
+                    context,
+                    {
+                      type: "PORT",
+                      id: port.portId,
+                      version: port.version,
+                      stationId: id,
+                      ...port,
+                    },
+                    async () => {
+                      await refresh();
+                      await detail(id);
+                    },
+                    () => detail(id),
+                  );
+                },
+                "secondary small",
+              ),
             ),
           );
           const portHeading = portCard.querySelector(".p2-record-heading");
           portCard.classList.add(effectivePortTone.replace(/^is-/, "tone-"));
-          if (portHeading)
+          if (portHeading) {
+            portHeading.firstElementChild?.prepend(
+              h("span", { class: "p2-kind-tag" }, "Cổng sạc"),
+            );
             portHeading.append(pill(effectivePortLabel, effectivePortTone));
+          }
           ports.append(portCard);
         }
 
@@ -393,9 +426,7 @@ export async function stations(context) {
                   () => restoreJob(pillarJob, id),
                   "primary",
                 )
-              : pillar.serviceStatus !== "AVAILABLE" &&
-                  !pillarJob &&
-                  !stationPaused
+              : pillar.serviceStatus !== "AVAILABLE" && !pillarJob
                 ? u.button(
                     "Bật phục vụ trụ",
                     () =>
@@ -403,6 +434,13 @@ export async function stations(context) {
                         detail(id),
                       ),
                     "primary",
+                    !(pillar.ports || []).length
+                      ? {
+                          disabled: true,
+                          title:
+                            "Cần thêm ít nhất 1 cổng sạc trước khi bật phục vụ trụ",
+                        }
+                      : {},
                   )
                 : null,
             u.button("Thêm cổng", () => addPort(station, pillar)),
@@ -423,6 +461,7 @@ export async function stations(context) {
                   await refresh();
                   await detail(id);
                 },
+                () => detail(id),
               );
             }),
           ),
@@ -430,7 +469,12 @@ export async function stations(context) {
         );
         const pillarHeading = pillarCard.querySelector(".p2-record-heading");
         pillarCard.classList.add(pillarTone.replace(/^is-/, "tone-"));
-        if (pillarHeading) pillarHeading.append(pill(pillarLabel, pillarTone));
+        if (pillarHeading) {
+          pillarHeading.firstElementChild?.prepend(
+            h("span", { class: "p2-kind-tag" }, "Trụ sạc"),
+          );
+          pillarHeading.append(pill(pillarLabel, pillarTone));
+        }
         pillarNodes.push(pillarCard);
       }
 
@@ -440,15 +484,17 @@ export async function stations(context) {
         );
 
       root.replaceChildren(
-        syncBar,
-        stationJob
-          ? u.note(
-              `Trạm đang trong hồ sơ bảo trì: ${stationJob.reason || "Chưa ghi lý do"}.`,
-              true,
-            )
-          : null,
-        stationActions,
-        ...pillarNodes,
+        ...[
+          syncBar,
+          stationJob
+            ? u.note(
+                `Trạm đang trong hồ sơ bảo trì: ${stationJob.reason || "Chưa ghi lý do"}.`,
+                true,
+              )
+            : null,
+          stationActions,
+          ...pillarNodes,
+        ].filter(Boolean),
       );
     }
 
@@ -477,17 +523,26 @@ export async function stations(context) {
 
   function activate(kind, id, version, done) {
     stopPoll();
-    u.confirm(
+    u.dialog(
       "Bật phục vụ",
-      "Hệ thống sẽ kiểm tra tín hiệu, bàn giao và các điều kiện vận hành trước khi nhận đặt mới.",
-      async (reason) => {
-        await u.post(`/operator/${kind}/${enc(id)}/activate`, {
-          expectedVersion: version,
-          reason,
-        });
-        await refresh();
-        await done();
-      },
+      u.actions(u.button("← Quay lại", done, "secondary small")),
+      u.note(
+        "Hệ thống sẽ kiểm tra tín hiệu, bàn giao và các điều kiện vận hành trước khi nhận đặt mới.",
+        true,
+      ),
+      u.form(
+        [u.reason()],
+        "Xác nhận",
+        async (f) => {
+          await u.post(`/operator/${kind}/${enc(id)}/activate`, {
+            expectedVersion: version,
+            reason: u.value(f, "reason"),
+          });
+          await refresh();
+          await done();
+          u.notify("Đã cập nhật.");
+        },
+      ),
     );
   }
 
@@ -495,6 +550,7 @@ export async function stations(context) {
     stopPoll();
     u.dialog(
       "Đổi tên hiển thị",
+      u.actions(u.button("← Quay lại", done, "secondary small")),
       u.form(
         [
           u.field("Tên hiển thị", "label", data.label, { maxlength: 200 }),
@@ -518,6 +574,13 @@ export async function stations(context) {
     stopPoll();
     u.dialog(
       "Thêm trụ sạc",
+      u.actions(
+        u.button(
+          "← Quay lại",
+          () => detail(station.stationId),
+          "secondary small",
+        ),
+      ),
       u.form(
         [u.field("Mã trụ", "code"), u.field("Tên trụ", "label"), u.reason()],
         "Thêm trụ",
@@ -538,6 +601,13 @@ export async function stations(context) {
     stopPoll();
     u.dialog(
       "Thêm cổng sạc",
+      u.actions(
+        u.button(
+          "← Quay lại",
+          () => detail(station.stationId),
+          "secondary small",
+        ),
+      ),
       u.note(
         "Chọn nguồn mô phỏng và mã thiết bị duy nhất. Nguồn sẽ tự nhận cấu hình mới.",
       ),

@@ -1444,9 +1444,53 @@ dialog[open] {
   box-shadow: 0 14px 30px color-mix(in srgb, var(--forest) 13%, transparent);
 }
 .p2-record .p2-record {
-  border-radius: 16px!important; padding: 16px 18px!important;
-  background: color-mix(in srgb, var(--canvas) 78%, var(--surface))!important;
+  overflow: hidden;
+  border-radius: 14px!important; padding: 16px 16px 14px!important;
+  background: #ffffff!important;
+  border: 1px solid #cbd5e1!important;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, .08), 0 1px 2px rgba(15, 23, 42, .05)!important;
+}
+.p2-record .p2-record::before {
+  display: block!important;
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  width: auto!important;
+  height: 4px!important;
+  border-radius: 0!important;
   box-shadow: none!important;
+}
+.p2-record .p2-record.tone-ok::before {
+  background: linear-gradient(90deg, #0d9488, #10b981)!important;
+}
+.p2-record .p2-record.tone-warn::before {
+  background: linear-gradient(90deg, #d97706, #f59e0b)!important;
+}
+.p2-record .p2-record.tone-off::before {
+  background: linear-gradient(90deg, #e11d48, #f43f5e)!important;
+}
+.p2-record .p2-record.tone-muted::before {
+  background: #94a3b8!important;
+}
+.p2-kind-tag {
+  display: inline-block;
+  font-size: .68rem; font-weight: 800; letter-spacing: .05em;
+  text-transform: uppercase;
+  padding: 2px 8px; border-radius: 6px;
+  margin-bottom: 4px;
+  background: color-mix(in srgb, var(--forest) 11%, var(--surface));
+  color: var(--forest);
+}
+.p2-spec-chips {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-top: 6px;
+}
+.p2-spec-chip {
+  display: inline-flex; align-items: center;
+  padding: 3px 9px; border-radius: 8px;
+  font-size: .76rem; font-weight: 700;
+  background: #f1f5f9; color: #334155;
+  border: 1px solid #e2e8f0;
 }
 .p2-record .p2-record::before { display: none }
 .p2-record .p2-record:hover { transform: none }
