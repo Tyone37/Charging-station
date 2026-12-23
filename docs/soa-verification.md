@@ -1,6 +1,6 @@
 # Vận hành và kiểm chứng SOA
 
-Nhánh `fix/soa-reliability-and-review` xuất phát từ `develop` tại `5698cb6`. Ghi lại `git rev-parse HEAD` khi chạy. [Bản ghi P2 trước đây](p2-verification.md) mô tả lần tích hợp cũ. Với dữ liệu mới, dùng ID trạm và cấu hình khởi tạo trong [README](../README.md).
+Báo cáo gốc đối chiếu `5698cb6`. Nhánh `fix/soa-reliability-and-review` đã tích hợp `develop` tại `af12006`, gồm lịch sử giá. Ghi lại `git rev-parse HEAD` khi chạy. [Bản ghi P2 trước đây](p2-verification.md) mô tả lần tích hợp cũ. Với dữ liệu mới, dùng ID trạm và cấu hình khởi tạo trong [README](../README.md).
 
 ## Ranh giới dịch vụ
 

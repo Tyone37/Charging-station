@@ -23,8 +23,8 @@ let stopping = false;
 async function shutdown() {
   if (stopping) return;
   stopping = true;
-  server.close();
-  await workers.stop();
+  const closed = new Promise((resolve) => server.close(resolve));
+  await Promise.all([closed, workers.stop()]);
   await pool.end();
 }
 process.on("SIGTERM", () => shutdown().catch(console.error));

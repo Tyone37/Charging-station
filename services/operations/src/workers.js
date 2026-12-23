@@ -226,6 +226,7 @@ export class Workers {
   }
   async deliver(kind) {
     for (let i = 0; i < 12; i++) {
+      if (this.stopping) return;
       const item = await this.claim(kind);
       if (!item) return;
       try {
@@ -355,15 +356,21 @@ export class Workers {
   }
   start() {
     if (this.running) return;
+    this.stopping = false;
     this.running = true;
+    this.active = new Map();
     this.timers = new Map();
     const schedule = (name, run, interval = 500) => {
       const tick = async () => {
         if (!this.running) return;
+        const task = Promise.resolve().then(run);
+        this.active.set(name, task);
         try {
-          await run();
+          await task;
         } catch (error) {
           this.log(error, name);
+        } finally {
+          this.active.delete(name);
         }
         if (this.running) this.timers.set(name, setTimeout(tick, interval));
       };
@@ -383,8 +390,12 @@ export class Workers {
     );
   }
   async stop() {
+    this.stopping = true;
     this.running = false;
     for (const timer of this.timers?.values() || []) clearTimeout(timer);
+    // Finish in-flight transactions before the server closes the MySQL pool.
+    // A pending heartbeat must also finish before DELETE can take effect.
+    await Promise.allSettled(this.active?.values() || []);
     try {
       await this.request(
         `${this.registry}/internal/v1/registry/services/operations/instances/${encodeURIComponent(this.instanceId)}`,

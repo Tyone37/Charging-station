@@ -201,6 +201,15 @@ test(
           },
         });
         assert.equal(repriced.status, 201);
+        const history = await manager("/operator/stations/station-1/tariffs");
+        assert.equal(history.status, 200);
+        assert.deepEqual(
+          history.body.items.slice(0, 2).map((r) => [r.priceVndPerKwh, r.status]),
+          [
+            ["6200", "ACTIVE"],
+            ["6100", "PAST"],
+          ],
+        );
         assert.equal(
           (await customer("/sessions/" + sessionId)).body.priceVndPerKwh,
           "6100",

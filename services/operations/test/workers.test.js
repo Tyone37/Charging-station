@@ -309,8 +309,15 @@ test("an unresolved invoice request does not delay the next command or deadline 
     await new Promise((resolve) => setTimeout(resolve, 650));
     assert.ok(commands >= 2 && scans >= 2);
   } finally {
-    await worker.stop();
+    let stopped = false;
+    const stopping = worker.stop().then(() => {
+      stopped = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(stopped, false);
     release();
+    await stopping;
+    assert.equal(stopped, true);
   }
 });
 
