@@ -113,15 +113,30 @@ export async function incidents(context) {
       ),
     );
   target.replaceChildren(filter, records);
+  const statusTone = (status) =>
+    ({ OPEN: "is-off", IN_PROGRESS: "is-warn", RESOLVED: "is-ok" })[status] ||
+    "is-muted";
   function draw(data) {
-    for (const incident of list(data))
-      records.append(
-        u.card(
-          `${stations.find((s) => s.stationId === incident.stationId)?.name || "Trạm sạc"} — ${incident.portId}`,
-          `${statuses[incident.status] || "Chờ cập nhật"} — ${u.time(incident.createdAt)}`,
-          u.button("Xem và xử lý", () => detail(incident.incidentId)),
-        ),
+    for (const incident of list(data)) {
+      const card = u.card(
+        `${stations.find((s) => s.stationId === incident.stationId)?.name || "Trạm sạc"} — ${incident.portId}`,
+        `${statuses[incident.status] || "Chờ cập nhật"} · ${u.time(incident.createdAt)}`,
+        u.button("Xem và xử lý", () => detail(incident.incidentId), "primary"),
       );
+      const tone = statusTone(incident.status);
+      card.classList.add(tone.replace(/^is-/, "tone-"));
+      const heading = card.querySelector(".p2-record-heading");
+      if (heading) {
+        heading.append(
+          h(
+            "span",
+            { class: `p2-status-pill ${tone}` },
+            statuses[incident.status] || incident.status,
+          ),
+        );
+      }
+      records.append(card);
+    }
     u.more(
       records,
       data.nextCursor,
@@ -134,10 +149,40 @@ export async function incidents(context) {
     if (!records.childElementCount)
       records.append(u.note("Không có sự cố trong bộ lọc này."));
   }
-  async function refresh() {
+  let lastIncDigest = "";
+  async function refresh(silent = false) {
+    const isSilent = silent === true;
+    if (isSilent) {
+      try {
+        const data = await u.api(
+          `/operator/incidents?${new URLSearchParams(query())}`,
+        );
+        const items = list(data);
+        if (typeof context.onCountChange === "function" && !u.value(filter, "status")) {
+          const openCount = items.filter((i) => i.status !== "RESOLVED").length;
+          context.onCountChange(openCount);
+        }
+        const digest = JSON.stringify(
+          items.map((i) => [i.incidentId, i.status, i.assigneeAccountId, i.version]),
+        );
+        if (digest === lastIncDigest) return;
+        lastIncDigest = digest;
+        records.replaceChildren();
+        draw(data);
+      } catch {}
+      return;
+    }
     await u.load(records, async () => {
       const data = await u.api(
         `/operator/incidents?${new URLSearchParams(query())}`,
+      );
+      const items = list(data);
+      if (typeof context.onCountChange === "function" && !u.value(filter, "status")) {
+        const openCount = items.filter((i) => i.status !== "RESOLVED").length;
+        context.onCountChange(openCount);
+      }
+      lastIncDigest = JSON.stringify(
+        items.map((i) => [i.incidentId, i.status, i.assigneeAccountId, i.version]),
       );
       records.replaceChildren();
       draw(data);
@@ -231,15 +276,37 @@ export async function incidents(context) {
       );
       return;
     }
-    if (data.status !== "RESOLVED")
+    if (data.status !== "RESOLVED") {
+      const handoverIssues = issues.filter(
+        (i) =>
+          i.status !== "RESOLVED" &&
+          i.issueKind !== "CONFLICT" &&
+          [
+            "HANDOVER_MISSING",
+            "MAINTENANCE_BLOCKER",
+            "START_FAILURE_WITHOUT_RELEASE_PROOF",
+          ].includes(i.code || i.issueCode),
+      );
+      const canQuickHandover =
+        handoverIssues.length > 0 &&
+        (Boolean(session.stoppedAt) || session.status === "START_FAILED");
       content.append(
         u.actions(
+          canQuickHandover
+            ? u.button(
+                "Xử lý nhanh & Đóng sự cố",
+                () => quickResolveHandover(data, handoverIssues),
+                "primary",
+              )
+            : null,
           u.button("Nhận xử lý", async () => {
             await u.post(`/operator/incidents/${enc(id)}/assign`, {
               expectedVersion: data.version,
               assigneeAccountId: u.getUser().accountId,
               reason: "Nhận xử lý sự cố",
             });
+            u.notify("Đã nhận xử lý sự cố.", "success");
+            await refresh();
             await detail(id);
           }),
           u.button("Thêm chứng cứ", () => addEvidence(data)),
@@ -247,6 +314,7 @@ export async function incidents(context) {
           u.button("Ghi kết luận", () => resolve(data, issues, evidence)),
         ),
       );
+    }
     if (session.canRequestStop)
       content.append(
         u.button(
@@ -268,6 +336,84 @@ export async function incidents(context) {
         ),
       );
     content.append(u.button("Làm mới hồ sơ", () => detail(id)));
+  }
+  function quickResolveHandover(data, handoverIssues) {
+    const id = data.incidentId;
+    u.dialog(
+      "Xác nhận bàn giao & đóng sự cố",
+      u.actions(
+        u.button("← Quay lại", () => detail(id), "secondary small"),
+      ),
+      u.note(
+        "Hệ thống sẽ tự lập biên bản kiểm tra trực tiếp (đã ngắt điện, đầu nối trống) và đóng sự cố ngay trong 1 bước.",
+      ),
+      u.form(
+        [
+          u.field("Vị trí kiểm tra", "location", data.portId || "Tại cổng sạc"),
+          u.field(
+            "Nội dung kiểm tra",
+            "note",
+            "Đã kiểm tra trực tiếp tại cổng, đầu nối trống và an toàn.",
+            { maxlength: 500 },
+          ),
+          u.reason("Xác nhận bàn giao cổng và đóng sự cố"),
+        ],
+        "Xác nhận & đóng sự cố",
+        async (f) => {
+          const reason =
+            u.value(f, "reason") || "Xác nhận bàn giao cổng và đóng sự cố";
+          const stoppedMs = data.session?.stoppedAt
+            ? Date.parse(data.session.stoppedAt)
+            : 0;
+          const observedAt = new Date(
+            Math.max(Date.now(), stoppedMs ? stoppedMs + 1000 : 0),
+          ).toISOString();
+          const inspectionId = `INSP-${Date.now()}`;
+          const evRes = await u.post(
+            `/operator/incidents/${enc(id)}/evidence`,
+            {
+              expectedVersion: data.version,
+              kind: "HUMAN_INSPECTION",
+              reference: {
+                inspectionId,
+                inspectorAccountId: u.getUser().accountId,
+                location: u.value(f, "location") || data.portId || "Tại cổng sạc",
+                powerOff: true,
+                connectorOccupied: false,
+                note:
+                  u.value(f, "note") ||
+                  "Đã kiểm tra trực tiếp tại cổng, đầu nối trống và an toàn.",
+              },
+              observedAt,
+              reason,
+            },
+          );
+          const fresh = await u.api(`/operator/incidents/${enc(id)}`);
+          const evidenceId =
+            evRes?.evidenceId ||
+            newest(
+              (fresh.evidence || []).filter(
+                (e) => e.kind === "HUMAN_INSPECTION",
+              ),
+            )[0]?.evidenceId;
+          const exactObserved =
+            (fresh.evidence || []).find((e) => e.evidenceId === evidenceId)
+              ?.observedAt || observedAt;
+          await u.post(`/operator/incidents/${enc(id)}/resolve`, {
+            expectedIncidentVersion: fresh.version,
+            expectedSessionVersion: fresh.session.version,
+            kind: "VERIFY_HANDOVER",
+            evidenceIds: [evidenceId],
+            resolvedIssueIds: handoverIssues.map((i) => i.issueId),
+            occurredAt: exactObserved,
+            reason,
+          });
+          u.closeDialog();
+          u.notify("Đã xác nhận bàn giao và đóng sự cố.", "success");
+          await refresh();
+        },
+      ),
+    );
   }
   function addEvidence(data) {
     const extra = h("div", { class: "form-grid p2-full" }),
@@ -337,6 +483,9 @@ export async function incidents(context) {
     setFields("HUMAN_INSPECTION");
     u.dialog(
       "Ghi nhận chứng cứ",
+      u.actions(
+        u.button("← Quay lại", () => detail(data.incidentId), "secondary small"),
+      ),
       u.note(
         "Kiểm tra trực tiếp chỉ dùng xác minh dừng và bàn giao. Số đo cuối phải lấy từ dữ liệu thực đã kiểm chứng. Chứng cứ nguồn cần giữ đúng thời điểm, kể cả mili giây.",
       ),
@@ -389,6 +538,9 @@ export async function incidents(context) {
     if (!commands.length)
       return u.dialog(
         "Chưa có lệnh thiết bị",
+        u.actions(
+          u.button("← Quay lại", () => detail(data.incidentId), "secondary small"),
+        ),
         u.note(
           "Hồ sơ chưa có lệnh để tra cứu. Làm mới hồ sơ khi thiết bị đã nhận lệnh.",
         ),
@@ -407,6 +559,9 @@ export async function incidents(context) {
     ]);
     u.dialog(
       "Tra cứu kết quả thiết bị",
+      u.actions(
+        u.button("← Quay lại", () => detail(data.incidentId), "secondary small"),
+      ),
       u.note(
         "Có thể tra cứu lại lệnh đã có kết quả để bổ sung số đo cuối hoặc chứng cứ bàn giao.",
       ),
@@ -436,6 +591,9 @@ export async function incidents(context) {
     if (!evidence.length)
       return u.dialog(
         "Chưa đủ chứng cứ",
+        u.actions(
+          u.button("← Quay lại", () => detail(data.incidentId), "secondary small"),
+        ),
         u.note("Thêm hoặc tra cứu chứng cứ trước khi ghi kết luận.", true),
       );
     const defaultEvidence =
@@ -512,6 +670,9 @@ export async function incidents(context) {
     });
     u.dialog(
       "Ghi kết luận có chứng cứ",
+      u.actions(
+        u.button("← Quay lại", () => detail(data.incidentId), "secondary small"),
+      ),
       u.note(
         "Thời điểm lấy chính xác từ chứng cứ đã chọn. Chỉ sửa khi biên bản hoặc chứng cứ xác nhận một thời điểm khác.",
       ),
@@ -519,4 +680,7 @@ export async function incidents(context) {
     );
   }
   await refresh();
+  const controller = { refresh };
+  context.onReady?.(controller);
+  return controller;
 }

@@ -17,11 +17,37 @@ const simulator = new Simulator({
 });
 const seedDevices =
   source === "charger-a"
-    ? [["device-a-1", "port-a-1"]]
+    ? [
+        ["device-a-1", "port-a-1"],
+        ["device-a-31", "port-a-31"],
+        ["device-a-33", "port-a-33"],
+        ["device-a-41", "port-a-41"],
+        ["device-a-51", "port-a-51"],
+        ["device-a-53", "port-a-53"],
+        ["device-a-61", "port-a-61"],
+        ["device-a-71", "port-a-71"],
+        ["device-a-qn11", "port-a-qn11"],
+        ["device-a-qn21", "port-a-qn21"],
+        ["device-a-qn23", "port-a-qn23"],
+        ["device-a-qn32", "port-a-qn32"],
+        ["device-a-qn41", "port-a-qn41"],
+        ["device-a-qn51", "port-a-qn51"],
+      ]
     : source === "charger-b"
       ? [
           ["device-b-1", "port-b-1"],
           ["device-b-2", "port-b-2"],
+          ["device-b-32", "port-b-32"],
+          ["device-b-42", "port-b-42"],
+          ["device-b-43", "port-b-43"],
+          ["device-b-52", "port-b-52"],
+          ["device-b-62", "port-b-62"],
+          ["device-b-72", "port-b-72"],
+          ["device-b-qn12", "port-b-qn12"],
+          ["device-b-qn22", "port-b-qn22"],
+          ["device-b-qn31", "port-b-qn31"],
+          ["device-b-qn42", "port-b-qn42"],
+          ["device-b-qn52", "port-b-qn52"],
         ]
       : [];
 let lastHeartbeat = 0;

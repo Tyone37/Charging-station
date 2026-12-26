@@ -57,6 +57,8 @@ export async function audit(context) {
     LOGOUT: "Đăng xuất hệ thống",
     BOOKING_CREATED: "Tạo lượt đặt chỗ",
     BOOKING_CANCELLED: "Hủy lượt đặt chỗ",
+    BOOKING_NO_SHOW_REMINDER: "Nhắc nhở nhận cổng sạc",
+    BOOKING_EXPIRED: "Hết hạn / thu hồi lượt đặt chỗ",
     SESSION_STARTED: "Bắt đầu phiên sạc",
     SESSION_STOPPED: "Dừng phiên sạc",
     TARIFF_UPDATED: "Cập nhật giá sạc",

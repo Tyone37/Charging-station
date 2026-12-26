@@ -910,6 +910,20 @@ input[type="number"] {
   align-content: center;
   background: #f0f4eb;
 }
+.skeleton.station-loading {
+  padding-block: 24px;
+}
+.station-loading img {
+  display: block;
+  margin: 0 auto 8px;
+  max-width: 100%;
+  height: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .station-loading img {
+    display: none;
+  }
+}
 .filter-row {
   display: flex;
   align-items: flex-end;
@@ -1940,7 +1954,6 @@ h3.dialog-section {
 }
 .p2-port-list .p2-record {
   background: #f6f9f3;
-  border-left: 3px solid #85b661;
 }
 .p2-total {
   font-size: clamp(1.6rem, 4vw, 2.4rem);

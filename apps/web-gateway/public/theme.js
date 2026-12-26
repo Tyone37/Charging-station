@@ -10,7 +10,8 @@
     const dark = theme === 'dark';
     const button = document.getElementById('theme-toggle');
     if (button) {
-      button.querySelector('img').src = dark ? './assets/sun.png' : './assets/moon.png';
+      button.innerHTML = '<img src="./assets/sun.png" width="28" height="28" alt="" />';
+      button.classList.toggle('theme-night-action', !dark);
       button.setAttribute('aria-label', dark ? 'Chuyển sang giao diện sáng' : 'Chuyển sang giao diện tối');
       button.setAttribute('aria-pressed', String(dark));
       button.title = button.getAttribute('aria-label');

@@ -190,6 +190,10 @@ export function validateEvent(e) {
   }
   if (e.energyWh !== undefined) integer(e.energyWh, { max: 1000000000n });
   if (e.powerW !== undefined) integer(e.powerW, { max: 1000000n });
+  if (e.socPct !== undefined) {
+    if (!Number.isInteger(e.socPct) || e.socPct < 0 || e.socPct > 100)
+      fail(400, "VALIDATION_ERROR");
+  }
   for (const field of ["final", "didEnergize", "connectorOccupied"])
     if (e[field] !== undefined && typeof e[field] !== "boolean")
       fail(400, "VALIDATION_ERROR");

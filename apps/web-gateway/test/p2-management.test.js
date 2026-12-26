@@ -93,16 +93,18 @@ test("P2 context flags and versions are rebuilt from current validation, not bro
 });
 test("P2 proxy admits only declared methods and paths and dispatches to correct owner", async (t) => {
   const { call, calls } = await fixture(t);
+  const manager = await fixture(t, { role: "MANAGER", accountId: "m", csrfToken: "csrf" });
   for (const [path, service] of [
     ["/operator/changes/commit", "operations"],
     ["/admin/stations/s/grants/m", "operations"],
     ["/operator/payment-attempts/a/evidence/refresh", "billing"],
   ]) {
+    const client = path.startsWith("/admin/") ? { call, calls } : manager;
     assert.equal(
-      (await call(path, { method: "POST", body: "{}" })).status,
+      (await client.call(path, { method: "POST", body: "{}" })).status,
       200,
     );
-    assert.equal(calls.at(-1).service, service);
+    assert.equal(client.calls.at(-1).service, service);
   }
   assert.equal(
     (await call("/operator/arbitrary", { method: "POST", body: "{}" })).status,
@@ -460,3 +462,50 @@ test("audit retries a mid-page owner failure from its last consumed cursor and f
     (error) => error.status === 503 && error.code === "DEPENDENCY_UNAVAILABLE",
   );
 });
+
+test("only a manager explicitly granted station creation can create stations", async (t) => {
+  for (const [role, stationCreate, expected] of [
+    ["CUSTOMER", false, 403], ["CUSTOMER", true, 403],
+    ["ADMIN", true, 403], ["MANAGER", false, 403],
+    ["MANAGER", true, 200],
+  ]) {
+    const { call, calls } = await fixture(t, {
+      accountId: "actor", role, flags: { stationCreate }, csrfToken: "csrf",
+    });
+    const response = await call("/operator/stations", {
+      method: "POST", body: "{}", headers: { "X-Station-Create": "true", "X-Role": "MANAGER" },
+    });
+    assert.equal(response.status, expected);
+    assert.equal(calls.some(c => c.service === "operations"), expected === 200);
+  }
+});
+
+test("customer management requests stop at gateway, customer services remain accessible", async (t) => {
+  const { call, calls } = await fixture(t, {
+    accountId: "c", role: "CUSTOMER", csrfToken: "csrf",
+  });
+  for (const path of ["/operator/stations", "/operator/stations/s/config",
+    "/operator/maintenance", "/operator/incidents", "/operator/sales/b",
+    "/operator/collections/summary", "/admin/accounts", "/admin/stations",
+    "/operator/analytics/utilization"]) {
+    assert.equal((await call(path)).status, 403, path);
+  }
+  for (const path of ["/operator/stations/upload-image", "/operator/changes/commit",
+    "/operator/stations/s/pillars", "/operator/ports/p/update", "/operator/stations/s/tariffs",
+    "/operator/payment-attempts/a/reconcile", "/admin/stations/s/grants/m"]) {
+    assert.equal((await call(path, { method: "POST", body: "{}" })).status, 403, path);
+  }
+  assert.ok(calls.every(c => c.path.endsWith("sessions/validate")));
+  for (const path of ["/stations", "/bookings", "/notifications"])
+    assert.equal((await call(path)).status, 200, path);
+});
+
+for (const role of ["CUSTOMER", "MANAGER", "ADMIN"]) {
+  test(role + " cannot use retired simulation or allocation routes", async (t) => {
+    const { call, calls } = await fixture(t, { accountId: "u", role, csrfToken: "csrf" });
+    assert.equal((await call("/simulator/state")).status, 404);
+    for (const path of ["/simulator/config", "/simulator/trigger", "/operator/load-balancing/simulate", "/bookings/smart"])
+      assert.equal((await call(path, { method: "POST", body: "{}" })).status, 404, path);
+    assert.ok(calls.every(c => c.path.endsWith("sessions/validate")));
+  });
+}

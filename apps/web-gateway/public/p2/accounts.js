@@ -66,6 +66,22 @@ export async function accounts(context) {
     filter,
     records,
   );
+  function accountForm(fields, label, submit) {
+    const form = u.form(fields, label, submit);
+    const role = form.elements.namedItem("role");
+    const permission = form.elements.namedItem("stationCreate");
+    if (permission) {
+      const sync = () => {
+        const manager = role.value === "MANAGER";
+        permission.disabled = !manager;
+        permission.closest("label").hidden = !manager;
+        if (!manager) permission.checked = false;
+      };
+      role.addEventListener("change", sync);
+      sync();
+    }
+    return form;
+  }
   function flags(form, role) {
     return {
       stationCreate: role === "MANAGER" && u.checked(form, "stationCreate"),
@@ -93,7 +109,7 @@ export async function accounts(context) {
     );
     u.dialog(
       `Phân quyền ${a.identifier}`,
-      u.form(fields, "Lưu quyền", async (f) => {
+      accountForm(fields, "Lưu quyền", async (f) => {
         const role = u.value(f, "role");
         await u.post(`/admin/accounts/${enc(a.accountId)}/access`, {
           expectedVersion: a.version,
@@ -109,7 +125,7 @@ export async function accounts(context) {
   function create() {
     u.dialog(
       "Tạo tài khoản",
-      u.form(
+      accountForm(
         [
           u.field("Tài khoản", "identifier", "", {
             maxlength: 120,

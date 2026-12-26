@@ -9,8 +9,12 @@
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="manrope-teal.css" />
     <link rel="stylesheet" href="shell.css" />
-    <link rel="stylesheet" href="booking.css" />
-    <script src="app.js" type="module"></script>
+    <link rel="stylesheet" href="booking.css?v=20261227-10" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="features.css?v=20261227-08" />
+    <link rel="stylesheet" href="mobile.css?v=20261226-20" />
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <script src="app.js?v=20261227-09" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -23,7 +27,7 @@
         <span>Trạm<span class="brand-light">Sạc</span></span>
       </a>
       <span class="demo-badge"
-        ><span aria-hidden="true"></span>Mô phỏng dịch vụ sạc</span
+        ><span aria-hidden="true"></span>Hệ thống trạm sạc xe điện</span
       >
       <div hidden role="group" class="tabs" aria-label="Điều hướng chính">
             <button data-tab="explore" class="active" type="button">
@@ -36,6 +40,7 @@
                 <use href="./assets/icons.svg#calendar"></use></svg
               >Lượt đặt của tôi
             </button>
+            <button data-tab="wallet" type="button" hidden>Ví của tôi</button>
             <button data-tab="operator" type="button" hidden>
               <svg class="ui-icon" aria-hidden="true">
                 <use href="./assets/icons.svg#station"></use></svg
@@ -48,6 +53,12 @@
             </button>
           </div>
       <button id="theme-toggle" class="button secondary theme-toggle" type="button" aria-label="Chuyển sang giao diện tối" aria-pressed="false"><img width="34" height="34" alt="" /></button>
+      <div id="notif-wrap" class="notif-wrap" hidden>
+        <button id="notif-toggle" class="notif-bell" type="button" aria-label="Thông báo" aria-expanded="false" title="Thông báo sự cố &amp; sạc đầy">
+          <img src="./assets/bell-3d.png" width="27" height="27" alt="" />
+          <span id="notif-badge" class="notif-badge" hidden>0</span>
+        </button>
+      </div>
       <div id="account" class="account" hidden>
         <span class="account-avatar" aria-hidden="true"
           ><img
@@ -67,6 +78,14 @@
       </div>
       </nav>
     </header>
+    <aside id="notif-drawer" class="notif-drawer" hidden aria-label="Trung tâm thông báo">
+      <div class="notif-drawer-head">
+        <h3>Thông báo của bạn</h3>
+        <button id="notif-mark-all" class="button ghost small" type="button">Đọc tất cả</button>
+      </div>
+      <div id="notif-list" class="notif-list"></div>
+    </aside>
+    <div id="notif-toast-stack" class="notif-toast-stack" aria-live="polite" aria-label="Thông báo nổi"></div>
     <main id="main" tabindex="-1">
       <section
         id="login-view"
@@ -143,27 +162,6 @@
             <p id="register-error" class="form-error" role="alert"></p>
             <button type="submit" class="button primary full">Tạo tài khoản khách hàng</button>
           </form>
-          <div class="sample-accounts">
-            <span class="sample-label">Dùng thử với tài khoản mẫu</span>
-            <div>
-              <button class="sample" type="button" data-sample="customer1">
-                Khách hàng 1
-              </button>
-              <button class="sample" type="button" data-sample="customer2">
-                Khách hàng 2
-              </button>
-              <button class="sample" type="button" data-sample="manager">
-                Quản lý trạm
-              </button>
-              <button class="sample" type="button" data-sample="admin">
-                Quản trị viên
-              </button>
-            </div>
-            <small
-              >Mật khẩu mẫu: <strong>Demo123!</strong><br />Thiết bị và thanh
-              toán được mô phỏng.</small
-            >
-          </div>
         </div>
       </section>
       <section id="app-view" class="app-layout" hidden>
@@ -217,7 +215,36 @@
             <form id="search-form" class="search-card search-card-neon">
               <div class="search-neon-layout">
                 <div class="search-neon-fields">
-                  <div class="form-grid">
+                  <div class="search-mode-field"><input type="hidden" name="searchMode" value="ADVANCE"><div class="charge-mode-slider" role="group" aria-label="Cách sử dụng"><span class="charge-mode-thumb" aria-hidden="true"></span><button type="button" data-charge-mode="ADVANCE" aria-pressed="true"><span class="mode-art calendar" aria-hidden="true"></span>Đặt trước</button><button type="button" data-charge-mode="NOW" aria-pressed="false"><span class="mode-art plug" aria-hidden="true"></span>Sạc ngay</button></div></div>
+                  <div class="search-command-row">
+                    <input name="lat" type="hidden" value="13.7559" />
+                    <input name="lng" type="hidden" value="109.2155" />
+                    <div class="location-input-box">
+                      <svg class="ui-icon" aria-hidden="true">
+                        <use href="./assets/icons.svg#search"></use></svg
+                      ><input
+                        id="location-input"
+                        type="text"
+                        inputmode="search"
+                        autocomplete="off"
+                        placeholder="Tìm theo tên trạm (VF988, GO!), phường/xã, đường, quận hoặc thành phố…"
+                        aria-label="Tìm trạm sạc hoặc địa điểm"
+                      />
+                      <button
+                        type="button"
+                        id="location-clear"
+                        class="location-clear-btn"
+                        aria-label="Xóa từ khóa tìm kiếm"
+                        hidden
+                      >×</button>
+                    </div>
+                    <button type="submit" class="button primary neon-submit">
+                      <svg class="ui-icon" aria-hidden="true">
+                        <use href="./assets/icons.svg#search"></use></svg
+                      ><span>Tìm trạm</span>
+                    </button>
+                  </div>
+                  <div class="form-grid search-filter-grid">
                     <label
                       >Bắt đầu<input
                         name="startAt"
@@ -236,57 +263,51 @@
                       >Chuẩn cổng<select name="connectorType">
                         <option value="">Tất cả chuẩn cổng</option>
                         <option value="CCS2">CCS2</option>
-                        <option value="TYPE2">Type 2</option>
-                        <option value="CHADEMO">CHAdeMO</option>
+                        <option value="Type2">Type 2</option>
+                        <option value="CHAdeMO">CHAdeMO</option>
                       </select></label
                     >
-                    <label
-                      >Bán kính (km)<input
-                        name="radiusKm"
-                        type="number"
-                        value="20"
-                        min="0.1"
-                        max="200"
-                        step="0.1"
-                        required
-                    /></label>
-                  </div>
-                  <div class="search-bottom search-bottom-location">
-                    <div class="location-search-wrap">
-                      <input name="lat" type="hidden" value="13.7559" />
-                      <input name="lng" type="hidden" value="109.2155" />
-                      <div class="location-input-box">
-                        <svg class="ui-icon" aria-hidden="true">
-                          <use href="./assets/icons.svg#pin"></use></svg
-                        ><input
-                          id="location-input"
-                          type="search"
-                          autocomplete="off"
-                          placeholder="Nhập địa chỉ, quận hoặc địa điểm cần tìm..."
-                          aria-label="Nhập địa chỉ tìm kiếm"
+                    <label class="radius-field"
+                      ><span>Bán kính (km)</span>
+                      <div class="radius-input-group">
+                        <input
+                          name="radiusKm"
+                          type="number"
+                          value="20"
+                          min="0.1"
+                          max="200"
+                          step="0.1"
+                          required
                         />
-                      </div>
-                      <div id="location-active-pill" class="location-active-pill" aria-live="polite">
-                        <span class="location-pill-dot" aria-hidden="true"></span>
-                        <span class="location-pill-prefix">Khu vực:</span>
-                        <strong id="location-label">Quy Nhơn Nam, Gia Lai</strong>
-                      </div>
+                        <div class="radius-chips" role="group" aria-label="Chọn nhanh bán kính">
+                          <button type="button" class="radius-chip" data-radius="5">5</button>
+                          <button type="button" class="radius-chip" data-radius="10">10</button>
+                          <button type="button" class="radius-chip is-active" data-radius="20">20</button>
+                          <button type="button" class="radius-chip" data-radius="50">50</button>
+                        </div>
+                      </div></label
+                    >
+                  </div>
+                  <div class="search-utility-bar">
+                    <div id="location-active-pill" class="location-active-pill" aria-live="polite">
+                      <span class="location-pill-dot" aria-hidden="true"></span>
+                      <span class="location-pill-prefix">Khu vực:</span>
+                      <strong id="location-label">Mặc định · VF988 Quy Nhơn Nam</strong>
                     </div>
                     <div class="search-actions">
-                      <button type="button" id="show-all-stations" class="button secondary">
+                      <button type="button" id="show-all-stations" class="button secondary small">
                         <svg class="ui-icon" aria-hidden="true">
                           <use href="./assets/icons.svg#station"></use></svg
                         >Tất cả trạm
                       </button>
-                      <button type="button" id="locate" class="button secondary">
+                      <button type="button" id="locate" class="button secondary small">
                         <svg class="ui-icon" aria-hidden="true">
                           <use href="./assets/icons.svg#locate"></use></svg
-                        >Dùng vị trí của tôi
+                        >Vị trí của tôi
                       </button>
-                      <button type="submit" class="button primary neon-submit">
-                        <svg class="ui-icon" aria-hidden="true">
-                          <use href="./assets/icons.svg#search"></use></svg
-                        >Tìm trạm
+                      <button type="button" id="gps-qr" class="button secondary small">
+                        <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 13v4h4v4m3-8v4m-7 2v3"/></svg>
+                        GPS điện thoại
                       </button>
                     </div>
                   </div>
@@ -306,17 +327,45 @@
                 </div>
               </div>
             </form>
-            <div class="section-heading">
-              <h2>
-                Trạm phù hợp <span id="station-count" class="count">0</span>
-              </h2>
-              <span class="muted">Gần vị trí tìm kiếm nhất</span>
+            <section id="stations-map-wrap" class="map-section" aria-label="Bản đồ vệ tinh Google Maps vị trí các trạm sạc">
+              <div class="map-toolbar">
+                <div class="map-toolbar-title">
+                  <svg class="ui-icon" aria-hidden="true"><use href="./assets/icons.svg#pin"></use></svg>
+                  <span id="map-provider-title">Bản đồ vệ tinh Google Maps</span>
+                </div>
+                <div class="actions" style="gap:6px" role="group" aria-label="Chế độ bản đồ">
+                  <button id="map-mode-hybrid" type="button" class="button primary small">Vệ tinh</button>
+                  <button id="map-mode-roadmap" type="button" class="button secondary small">Đường phố</button>
+                  <button id="map-fullscreen-btn" type="button" class="button secondary small" aria-pressed="false" title="Phóng to bản đồ toàn màn hình">⛶ Phóng to</button>
+                </div>
+              </div>
+              <div id="stations-map"></div>
+              <div class="map-legend" role="group" aria-label="Chú giải bản đồ">
+                <span><i class="map-legend-dot user"></i>Vị trí của bạn</span>
+                <span><i class="map-legend-dot ok"></i>Còn cổng trống</span>
+                <span><i class="map-legend-dot warn"></i>Đang kín cổng</span>
+                <span><i class="map-legend-dot off"></i>Bảo trì / tạm ngừng</span>
+              </div>
+            </section>
+            <section id="nearest-station" hidden aria-labelledby="nearest-title">
+              <div class="section-heading">
+                <h2 id="nearest-title">Trụ sạc gần nhất</h2>
+                <span id="nearest-origin" class="muted"></span>
+                <button id="resume-route" type="button" class="button secondary small" hidden>Xem tuyến đường</button>
+              </div>
+              <div id="nearest-card"></div>
+            </section>
+            <div class="section-heading" id="other-heading">
+              <h2>Trạm phù hợp <span id="station-count" class="count">0</span></h2>
+              <span class="muted">Theo đường lái xe · Chọn Chỉ đường để xem quãng đường lái xe</span>
             </div>
             <div id="stations" class="station-grid" aria-live="polite"></div>
+            <div id="stations-pager" class="pager-wrap" hidden></div>
             <button id="more-stations" class="button secondary more" hidden>
               Xem thêm trạm
             </button>
           </section>
+          <section id="wallet-panel" class="panel" hidden></section>
           <section id="bookings-panel" class="panel" hidden>
             <div class="page-heading">
               <div>
@@ -331,20 +380,21 @@
                 >Làm mới
               </button>
             </div>
-            <form id="booking-filter" class="filter-row">
-              <label
-                >Trạng thái<select name="status">
-                  <option value="">Tất cả lượt đặt</option>
-                  <option value="CONFIRMED">Đã xác nhận</option>
-                  <option value="IN_USE">Đang sử dụng</option>
-                  <option value="COMPLETED">Hoàn tất</option>
-                  <option value="CANCELLED">Đã hủy</option>
-                  <option value="EXPIRED">Hết hạn</option>
-                </select></label
-              >
-              <button class="button secondary">Áp dụng</button>
+            <form id="booking-filter" class="booking-filter-bar" aria-label="Lọc lượt đặt theo trạng thái">
+              <input type="hidden" name="status" value="" />
+              <span class="booking-filter-label">Trạng thái:</span>
+              <div class="booking-status-pills" role="group" aria-label="Chọn trạng thái lượt đặt">
+                <button type="button" class="status-filter-pill is-active" data-booking-status="" aria-pressed="true">Tất cả</button>
+                <button type="button" class="status-filter-pill tone-good" data-booking-status="CONFIRMED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Đã xác nhận</button>
+                <button type="button" class="status-filter-pill tone-charging" data-booking-status="IN_USE" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Đang sử dụng</button>
+                <button type="button" class="status-filter-pill tone-completed" data-booking-status="COMPLETED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Hoàn tất</button>
+                <button type="button" class="status-filter-pill tone-bad" data-booking-status="CANCELLED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Đã hủy</button>
+                <button type="button" class="status-filter-pill tone-pending" data-booking-status="EXPIRED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Hết hạn</button>
+              </div>
             </form>
+            <div id="waitlist-section"></div>
             <div id="bookings" class="booking-list" aria-live="polite"></div>
+            <div id="bookings-pager" class="pager-wrap" hidden></div>
             <button id="more-bookings" class="button secondary more" hidden>
               Xem thêm lượt đặt
             </button>
@@ -366,6 +416,7 @@
               class="station-grid"
               aria-live="polite"
             ></div>
+            <div id="operator-pager" class="pager-wrap" hidden></div>
           </section>
           <section id="sales-panel" class="panel" hidden>
             <div class="page-heading">
@@ -426,6 +477,20 @@
         </button>
       </div>
       <div id="dialog-content"></div>
+    </dialog>
+    <dialog id="confirm-dialog" class="action-confirm-dialog" aria-labelledby="confirm-title">
+      <div class="confirm-dialog-body">
+        <div class="confirm-dialog-head">
+          <span id="confirm-icon" class="confirm-dialog-icon" aria-hidden="true"></span>
+          <h3 id="confirm-title">Xác nhận thao tác</h3>
+        </div>
+        <p id="confirm-message" class="confirm-dialog-msg"></p>
+        <div id="confirm-details"></div>
+        <div class="confirm-dialog-actions">
+          <button id="confirm-cancel" class="button secondary" type="button">Hủy</button>
+          <button id="confirm-ok" class="button primary" type="button">Xác nhận</button>
+        </div>
+      </div>
     </dialog>
   </body>
 </html>

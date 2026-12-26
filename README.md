@@ -1,5 +1,7 @@
 # Hệ thống trạm sạc xe điện
 
+Thanh toán qua [Stripe Checkout ở chế độ thử nghiệm](docs/stripe.md). Chưa có khóa test thì nút thanh toán bị khóa.
+
 ## Chạy bản P1 và P2
 
 Cài Docker Desktop và mở Docker trước khi chạy.
@@ -42,7 +44,7 @@ services/operations/       Express 5, trạm/giá, đặt chỗ và phiên sạc
 services/billing/          Spring Boot, phiếu và thanh toán
 services/registry/         Spring Boot, đăng ký và tra cứu dịch vụ
 simulators/chargers/       Hai thuật toán thiết bị mô phỏng A/B
-simulators/payment/        Nguồn kết quả thanh toán mô phỏng
+simulators/payment/        Cổng Stripe Test và dữ liệu giả lập riêng cho kiểm thử
 tests/end-to-end/          Luồng xuyên dịch vụ
 db/bootstrap.sql          Ba lược đồ và tài khoản MySQL
 ```
@@ -74,6 +76,7 @@ Chạy kiểm thử xuyên dịch vụ từ thư mục gốc sau khi Compose s�
 $env:RUN_E2E="1"
 node --test tests/end-to-end/p1.test.mjs
 node --test tests/end-to-end/p2.test.mjs
+node --test tests/end-to-end/roles.test.mjs
 ```
 
 Bộ E2E dùng các tài khoản mẫu và tạo dữ liệu thử. Nó chỉnh giờ bắt đầu của lượt đặt thử trong MySQL để kiểm tra START ngay, khởi động lại Vận hành và tạm dừng/khởi động Thu phí để kiểm tra phục hồi. Chạy trên môi trường demo/kiểm thử của nhóm. Mọi ca đều truy cập nghiệp vụ qua Gateway.
@@ -83,3 +86,11 @@ Bộ E2E dùng các tài khoản mẫu và tạo dữ liệu thử. Nó chỉnh 
 Đọc [phân công đợt 1](docs/dot-1.md) và [quy ước đóng góp](CONTRIBUTING.md). Mỗi nhánh chức năng xuất phát từ bản P1 chung đã tích hợp, để thành viên tiếp tục phát triển đúng phần được giao.
 
 GitHub Actions chạy **Verify** trên mọi PR, kể cả PR phụ thuộc nhánh P1, và push vào `develop`, `main`. Pipeline dùng MySQL 8.4 cho kiểm thử giao dịch và nâng cấp dữ liệu, chạy Node/Maven, build Compose rồi chạy E2E P1 và P2 tuần tự. Khi push vào `main` vượt qua Verify, **Package source** đóng gói đúng commit thành `.tar.gz` kèm checksum SHA-256. Tải trong **Actions → CI and delivery → Artifacts**, lưu 30 ngày.
+
+### GPS điện thoại qua QR
+
+Chạy `docker compose --profile gps up -d --build` để bật Cloudflare Quick Tunnel cùng ứng dụng. Khi chỉ cần bật lại tunnel, chạy `docker compose --profile gps up -d gps-tunnel`. Tắt bằng `docker compose --profile gps stop gps-tunnel`.
+
+Trong Tìm trạm sạc, chọn GPS điện thoại. Quét mã bằng camera, mở bằng Chrome hoặc Safari, cho phép định vị và gửi một lần. Mỗi QR có hiệu lực 120 giây. Khi tunnel khởi động lại, mở lại hộp thoại để lấy mã mới.
+
+Chỉ trang gửi vị trí và POST /position trên cổng nội bộ 3011 được đưa qua Cloudflare. Cloudflare xử lý tọa độ khi chuyển tiếp HTTPS. Không chia sẻ ảnh mã QR. Gateway giữ phiên ghép đôi trong RAM, xóa khi nhận, hủy hoặc hết hạn. Sau khi nhận, ứng dụng dùng luồng tìm trạm và tra địa chỉ hiện có. Cấu hình dành cho một gateway chạy cục bộ.

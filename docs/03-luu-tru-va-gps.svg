@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1120" viewBox="0 0 1600 1120"><rect width="100%" height="100%" fill="white"/>
+<rect x="46" y="29" width="95" height="33" rx="12" fill="#10334a" stroke="none"/>
+<text x="93.5" y="50.94" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="white">03  /  03</text>
+<rect x="160" y="26" width="1370" height="38" rx="12" fill="none" stroke="none"/>
+<text x="160" y="50.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">TRẠMSẠC     /     KIẾN TRÚC TRIỂN KHAI     •     DOCKER COMPOSE</text>
+<rect x="46" y="77" width="1500" height="46" rx="12" fill="none" stroke="none"/>
+<text x="46" y="111.9" text-anchor="start" font-family="Arial" font-size="35" font-weight="700" fill="#10334a">Lưu trữ ngoài MySQL và dịch vụ bên ngoài</text>
+<rect x="46" y="132" width="1500" height="29" rx="12" fill="none" stroke="none"/>
+<text x="46" y="152.96" text-anchor="start" font-family="Arial" font-size="19" font-weight="400" fill="#445e73">Các container dưới đây dùng file, bộ nhớ tạm hoặc chuyển tiếp lưu lượng. Ba kết nối SQL được thể hiện riêng ở trang 01.</text>
+<rect x="46" y="183" width="1508" height="32" rx="12" fill="none" stroke="none"/>
+<text x="46" y="205.8" text-anchor="start" font-family="Arial" font-size="20" font-weight="700" fill="#00796d">A    Dữ liệu theo từng container</text>
+<rect x="46" y="233" width="286" height="46" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="189.0" y="262.12" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">gateway:3000 / 3011</text>
+<rect x="418" y="233" width="332" height="46" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="584.0" y="261.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Volume station-uploads</text>
+<path d="M332 256 L418 256" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M408.0 261.0 L418 256 L408.0 251.0" stroke="#48708a" fill="#48708a"/>
+<rect x="770" y="233" width="784" height="46" rx="12" fill="none" stroke="none"/>
+<text x="770" y="261.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Ảnh trạm trong /app/uploads/stations. Phiên ghép GPS lưu tạm trong RAM.</text>
+<rect x="46" y="290" width="286" height="46" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="189.0" y="319.12" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">chargers-a:4001</text>
+<rect x="418" y="290" width="332" height="46" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="584.0" y="318.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Volume charger-a-data</text>
+<path d="M332 313 L418 313" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M408.0 318.0 L418 313 L408.0 308.0" stroke="#48708a" fill="#48708a"/>
+<rect x="770" y="290" width="784" height="46" rx="12" fill="none" stroke="none"/>
+<text x="770" y="318.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">/data/state.json   ·   Trạng thái mô phỏng của nhóm cổng A.</text>
+<rect x="46" y="347" width="286" height="46" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="189.0" y="376.12" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">chargers-b:4002</text>
+<rect x="418" y="347" width="332" height="46" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="584.0" y="375.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Volume charger-b-data</text>
+<path d="M332 370 L418 370" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M408.0 375.0 L418 370 L408.0 365.0" stroke="#48708a" fill="#48708a"/>
+<rect x="770" y="347" width="784" height="46" rx="12" fill="none" stroke="none"/>
+<text x="770" y="375.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">/data/state.json   ·   Trạng thái mô phỏng của nhóm cổng B.</text>
+<rect x="46" y="404" width="286" height="46" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="189.0" y="433.12" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">payment:4003</text>
+<rect x="418" y="404" width="332" height="46" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="584.0" y="432.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Volume payment-data</text>
+<path d="M332 427 L418 427" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M408.0 432.0 L418 427 L408.0 422.0" stroke="#48708a" fill="#48708a"/>
+<rect x="770" y="404" width="784" height="46" rx="12" fill="none" stroke="none"/>
+<text x="770" y="432.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">/data/state.json   ·   Trạng thái giao dịch thanh toán thử.</text>
+<rect x="46" y="461" width="286" height="46" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="189.0" y="490.12" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">registry:8082</text>
+<rect x="418" y="461" width="332" height="46" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="584.0" y="489.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">RAM của tiến trình</text>
+<path d="M332 484 L418 484" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M408.0 489.0 L418 484 L408.0 479.0" stroke="#48708a" fill="#48708a"/>
+<rect x="770" y="461" width="784" height="46" rx="12" fill="none" stroke="none"/>
+<text x="770" y="489.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Danh sách instance được cập nhật qua đăng ký định kỳ.</text>
+<rect x="46" y="518" width="286" height="46" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="189.0" y="547.12" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">iot-adapter:8443</text>
+<rect x="418" y="518" width="332" height="46" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="584.0" y="546.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Thư mục /tls chỉ đọc</text>
+<path d="M332 541 L418 541" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M408.0 546.0 L418 541 L408.0 536.0" stroke="#48708a" fill="#48708a"/>
+<rect x="770" y="518" width="784" height="46" rx="12" fill="none" stroke="none"/>
+<text x="770" y="546.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Đọc chứng chỉ và khóa từ iot/.local. Operations lưu bản tin thiết bị.</text>
+<rect x="46" y="575" width="286" height="46" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="189.0" y="604.12" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">gps-tunnel</text>
+<rect x="418" y="575" width="332" height="46" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="584.0" y="603.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Không gắn volume</text>
+<path d="M332 598 L418 598" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M408.0 603.0 L418 598 L408.0 593.0" stroke="#48708a" fill="#48708a"/>
+<rect x="770" y="575" width="784" height="46" rx="12" fill="none" stroke="none"/>
+<text x="770" y="603.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">cloudflared chuyển tiếp kết nối GPS đến cổng 3011 của Gateway.</text>
+<rect x="46" y="648" width="1508" height="32" rx="12" fill="none" stroke="none"/>
+<text x="46" y="670.8" text-anchor="start" font-family="Arial" font-size="20" font-weight="700" fill="#00796d">B    Đồng bộ GPS  /  Chỉ trang gửi vị trí được mở qua Cloudflare</text>
+<rect x="46" y="710" width="254" height="102" rx="12" fill="#f4f7fa" stroke="#afc1cf"/>
+<text x="173.0" y="766.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="719" width="246" height="31" rx="12" fill="none" stroke="none"/>
+<text x="173.0" y="741.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#10334a">Điện thoại</text>
+<rect x="50" y="752" width="246" height="54" rx="12" fill="none" stroke="none"/>
+<text x="173.0" y="784.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Quét mã QR\nPOST /position</text>
+<rect x="448" y="710" width="254" height="102" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="575.0" y="766.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="452" y="719" width="246" height="31" rx="12" fill="none" stroke="none"/>
+<text x="575.0" y="741.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">Cloudflare</text>
+<rect x="452" y="752" width="246" height="54" rx="12" fill="none" stroke="none"/>
+<text x="575.0" y="784.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Quick Tunnel\nURL tạm thời</text>
+<rect x="850" y="710" width="254" height="102" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="977.0" y="766.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="854" y="719" width="246" height="31" rx="12" fill="none" stroke="none"/>
+<text x="977.0" y="741.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">gps-tunnel</text>
+<rect x="854" y="752" width="246" height="54" rx="12" fill="none" stroke="none"/>
+<text x="977.0" y="784.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">cloudflared\nDocker</text>
+<rect x="1252" y="710" width="302" height="102" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="1403.0" y="766.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1256" y="719" width="294" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1403.0" y="741.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">gateway:3011</text>
+<rect x="1256" y="752" width="294" height="54" rx="12" fill="none" stroke="none"/>
+<text x="1403.0" y="784.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Trang điện thoại\nNhận tọa độ JSON</text>
+<path d="M300 761 L448 761" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M438.0 766.0 L448 761 L438.0 756.0" stroke="#48708a" fill="#48708a"/>
+<rect x="304.0" y="722" width="140" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="374.0" y="741.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTPS</text>
+<path d="M702 761 L850 761" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M840.0 766.0 L850 761 L840.0 756.0" stroke="#48708a" fill="#48708a"/>
+<path d="M712.0 756.0 L702 761 L712.0 766.0" stroke="#48708a" fill="#48708a"/>
+<rect x="706.0" y="722" width="140" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="776.0" y="741.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP/2 · TLS</text>
+<path d="M1104 761 L1252 761" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1242.0 766.0 L1252 761 L1242.0 756.0" stroke="#48708a" fill="#48708a"/>
+<rect x="1108.0" y="722" width="140" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1178.0" y="741.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP</text>
+<rect x="46" y="826" width="1508" height="40" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="851.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Gateway gọi HTTP GET gps-tunnel:20241/quicktunnel để lấy URL. Trình duyệt trên laptop tạo và đọc phiên GPS qua HTTP trên localhost:3000.</text>
+<rect x="46" y="884" width="1508" height="32" rx="12" fill="none" stroke="none"/>
+<text x="46" y="906.8" text-anchor="start" font-family="Arial" font-size="20" font-weight="700" fill="#00796d">C    Bản đồ và tìm đường</text>
+<rect x="46" y="925" width="254" height="35" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="173.0" y="948.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">gateway:3000</text>
+<rect x="305" y="925" width="224" height="35" rx="12" fill="none" stroke="none"/>
+<text x="417.0" y="947.94" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTPS GET   →</text>
+<rect x="530" y="925" width="417" height="35" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="738.5" y="948.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">OSRM</text>
+<rect x="970" y="925" width="580" height="35" rx="12" fill="none" stroke="none"/>
+<text x="970" y="948.28" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Khoảng cách lái xe và hình học tuyến đường.</text>
+<rect x="46" y="966" width="254" height="35" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="173.0" y="989.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">gateway:3000</text>
+<rect x="305" y="966" width="224" height="35" rx="12" fill="none" stroke="none"/>
+<text x="417.0" y="988.94" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTPS GET   →</text>
+<rect x="530" y="966" width="417" height="35" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="738.5" y="989.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Photon, Nominatim, BigDataCloud</text>
+<rect x="970" y="966" width="580" height="35" rx="12" fill="none" stroke="none"/>
+<text x="970" y="989.28" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Tìm địa chỉ và tra địa danh từ tọa độ.</text>
+<rect x="46" y="1007" width="254" height="35" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="173.0" y="1030.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">Trình duyệt</text>
+<rect x="305" y="1007" width="224" height="35" rx="12" fill="none" stroke="none"/>
+<text x="417.0" y="1029.94" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTPS GET   →</text>
+<rect x="530" y="1007" width="417" height="35" rx="12" fill="#edf4ff" stroke="none"/>
+<text x="738.5" y="1030.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#24589a">Google Maps / lớp bản đồ</text>
+<rect x="970" y="1007" width="580" height="35" rx="12" fill="none" stroke="none"/>
+<text x="970" y="1030.28" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Nạp SDK hoặc ảnh bản đồ theo cấu hình.</text>
+<rect x="46" y="1055" width="1508" height="45" rx="12" fill="#edf4f8" stroke="none"/>
+<text x="800.0" y="1083.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Gateway dùng hai cổng trong cùng một container. Kết nối ESP32 qua HTTPS 8443 trên LAN độc lập với đường hầm GPS.</text></svg>

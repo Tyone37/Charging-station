@@ -44,6 +44,7 @@ export async function stationConfig(m, actor, id) {
     code: s.code,
     name: s.name,
     address: s.address,
+    imageUrl: s.image_url || null,
     latitude: Number(s.latitude),
     longitude: Number(s.longitude),
     configVersion: s.config_version,

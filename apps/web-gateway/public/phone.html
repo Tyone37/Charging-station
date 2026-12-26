@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gửi vị trí · TrạmSạc</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e3f6f2;color:#113733;font:16px/1.55 system-ui;display:grid;place-items:center;min-height:100svh;padding:18px}
+main{background:#fff;border-radius:28px;padding:28px;width:min(100%,420px);box-shadow:0 14px 48px #00564715}
+strong{color:#008270}h1{font-size:26px;line-height:1.25;letter-spacing:-.7px}
+button{font:inherit;font-weight:650;color:white;background:#007969;border:0;border-radius:30px;min-height:52px;width:100%;margin-top:12px}
+button:disabled{opacity:.55}small{display:block;margin-top:20px;color:#506962}
+#status{padding:16px;background:#edf8f6;border-radius:16px}
+</style>
+<main><strong>⚡ TrạmSạc</strong><h1>Gửi vị trí đến laptop</h1>
+<p>Chỉ tiếp tục nếu bạn vừa quét mã trên laptop của mình. Bật vị trí chính xác khi trình duyệt hỏi quyền.</p>
+<p id="status" role="status">Bạn sẽ xem tọa độ trước khi gửi.</p>
+<button id="send" hidden>Gửi vị trí một lần</button><button id="locate">Lấy vị trí của tôi</button>
+<small>Tọa độ được chuyển qua Cloudflare. Trang này không theo dõi bạn sau khi gửi.</small></main>
+<script type="module" src="/phone.js"></script></html>

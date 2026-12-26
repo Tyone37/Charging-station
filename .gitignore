@@ -10,3 +10,5 @@ coverage/
 .vscode/
 .npm-cache/
 .m2/
+
+iot/.local/

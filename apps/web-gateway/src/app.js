@@ -1,9 +1,14 @@
 import express from "express";
+import { installGps } from "./gps.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditPage } from "./audit.js";
+import { generateInvoicePdfBuffer } from "./invoice-pdf.js";
 
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url));
+const uploadsDir = process.env.STATION_UPLOADS_DIR || fileURLToPath(new URL("../uploads/stations/", import.meta.url));
 const sameSecret = (a, b) =>
   typeof a === "string" &&
   typeof b === "string" &&
@@ -18,19 +23,34 @@ function tokenFrom(req) {
   return value && /^[A-Za-z0-9_-]{1,200}$/.test(value) ? value : null;
 }
 const operationsRoutes = [
+  ["GET", /^\/iot\/monitor$/],
+  ["GET", /^\/iot\/output\/[\w-]+$/],
+  ["GET", /^\/ports\/[^/]+\/walk-in-quote$/],
   ["GET", /^\/stations(?:\/[^/]+)?$/],
   ["GET", /^\/bookings$/],
   ["POST", /^\/bookings$/],
-  ["POST", /^\/bookings\/[^/]+\/(?:cancel|start)$/],
-  ["GET", /^\/bookings\/[^/]+\/start-quote$/],
+  ["POST", /^\/waitlist$/],
+  ["POST", /^\/bookings\/[^/]+\/(?:cancel|start|extend)$/],
+  ["GET", /^\/bookings\/[^/]+\/(?:start|extension)-quote$/],
+  ["GET", /^\/waitlist$/],
+  ["POST", /^\/waitlist\/[^/]+\/cancel$/],
+  ["GET", /^\/notifications$/],
+  ["POST", /^\/notifications\/read-all$/],
+  ["POST", /^\/notifications\/[^/]+\/read$/],
   ["GET", /^\/sessions\/[^/]+$/],
-  ["POST", /^\/sessions\/[^/]+\/stop$/],
+  ["POST", /^\/sessions\/[^/]+\/(?:stop|report)$/],
+  ["GET", /^\/operator\/reports$/],
+  ["POST", /^\/operator\/reports\/[^/]+\/(?:acknowledge|respond)$/],
+  ["GET", /^\/operator\/analytics\/utilization$/],
   ["GET", /^\/operator\/stations$/],
   ["GET", /^\/operator\/stations\/[^/]+\/tariffs$/],
   ["POST", /^\/operator\/stations\/[^/]+\/tariffs$/],
   ["GET", /^\/operator\/sales$/],
   ["GET", /^\/admin\/stations\/[^/]+\/grants$/],
   ["GET", /^\/admin\/stations$/],
+  ["GET", /^\/admin\/rfid\/cards$/],
+  ["POST", /^\/admin\/rfid\/pair(?:\/cancel)?$/],
+  ["POST", /^\/admin\/rfid\/cards\/[^/]+\/(?:disable|enable)$/],
   ["GET", /^\/operator\/stations\/[^/]+\/config$/],
   ["POST", /^\/admin\/stations\/[^/]+\/grants\/[^/]+$/],
   ["POST", /^\/operator\/stations$/],
@@ -54,6 +74,8 @@ const identityRoutes = [
   ["POST", /^\/admin\/accounts\/[^/]+\/(?:access|lock|unlock)$/],
 ];
 const billingRoutes = [
+  ["GET", /^\/wallet$/],
+  ["POST", /^\/wallet\/(topups|pay\/[\w-]+)$/],
   ["GET", /^\/operator\/collections\/summary$/],
   [
     "POST",
@@ -63,12 +85,24 @@ const billingRoutes = [
 export function createApp({
   upstream,
   internalKey,
+  paymentUrl = process.env.PAYMENT_SERVICE,
   publicOrigin = "http://localhost:3000",
   secureCookie = false,
+  googleMapsApiKey = "",
 }) {
   const allowedOrigins = new Set(
     publicOrigin.split(",").map((o) => new URL(o.trim()).origin),
   );
+  async function routeFetch(path) {
+    for (const host of ["https://routing.openstreetmap.de/routed-car", "https://router.project-osrm.org"]) {
+      try {
+        const r = await fetch(host + path,{signal:AbortSignal.timeout(7000)});
+        const data = await r.json();
+        if (r.ok && data.code === "Ok") return data;
+      } catch {}
+    }
+    throw new Error("Routing unavailable");
+  }
   const app = express();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
@@ -79,7 +113,7 @@ export function createApp({
       "Referrer-Policy": "same-origin",
       "X-Frame-Options": "DENY",
       "Content-Security-Policy":
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+        "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.ggpht.com https://*.tile.openstreetmap.org https://tile.openstreetmap.org; connect-src 'self' https://maps.googleapis.com https://*.googleapis.com https://maps.gstatic.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     });
     // No caller-controlled identity headers survive the public boundary.
     for (const key of Object.keys(req.headers))
@@ -98,7 +132,13 @@ export function createApp({
         delete req.headers[key];
     next();
   });
-  app.use(express.json({ limit: "32kb" }));
+  const jsonSmall = express.json({ limit: "32kb" });
+  const jsonUpload = express.json({ limit: "5mb" });
+  app.use((req, res, next) =>
+    req.path === "/api/v1/operator/stations/upload-image"
+      ? jsonUpload(req, res, next)
+      : jsonSmall(req, res, next),
+  );
   const error = (req, res, status, code, message) =>
     res
       .status(status)
@@ -129,12 +169,14 @@ export function createApp({
   }
   const cookie = (token, expiresAt) =>
     `ev_session=${token}; Path=/; HttpOnly; SameSite=Strict${secureCookie ? "; Secure" : ""}; ${token ? `Expires=${new Date(expiresAt).toUTCString()}` : "Max-Age=0"}`;
+  const canCreateStation = (user) =>
+    user.role === "MANAGER" && user.flags?.stationCreate === true;
   const context = (req, user) => ({
     "X-Internal-Key": internalKey,
     "X-Account-Id": user.accountId,
     "X-Role": user.role,
     "X-Auth-Version": String(user.authVersion || 0),
-    "X-Station-Create": user.flags?.stationCreate === true ? "true" : "false",
+    "X-Station-Create": canCreateStation(user) ? "true" : "false",
     "X-Audit-Read": user.flags?.auditRead === true ? "true" : "false",
     "X-Service-Name": "gateway",
     "X-Correlation-Id": req.correlationId,
@@ -193,6 +235,13 @@ export function createApp({
       await identity(req, "/api/v1/auth/register", req.body),
     );
   });
+  app.post("/devices/:id/exchange", async (req,res) => {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(req.params.id)) return res.sendStatus(400);
+    const result = await upstream("operations", "/devices/" + req.params.id + "/exchange", {
+      method:"POST", headers:{"Authorization":req.get("Authorization") || ""}, body:req.body,
+    });
+    reply(req,res,result);
+  });
   app.use("/api/v1", async (req, res, next) => {
     res.set("Cache-Control", "no-store");
     const write = !["GET", "HEAD", "OPTIONS"].includes(req.method);
@@ -237,6 +286,20 @@ export function createApp({
         "Phiên bảo mật không hợp lệ. Vui lòng tải lại trang.",
       );
     next();
+  });
+  app.use("/api/v1/operator/sales", (req, res, next) => {
+    if (req.user.role !== "MANAGER")
+      return error(req, res, 403, "ACCESS_DENIED", "Chỉ quản lý được tra cứu giao dịch.");
+    next();
+  });
+  app.locals.phone = installGps(app);
+  app.get("/api/v1/driving-route", async (req,res) => {
+    const values = ["lng","lat","toLng","toLat"].map(k=>Number(req.query[k]));
+    if (!values.every(Number.isFinite) || values.some((v,i)=>Math.abs(v)>(i%2?90:180))) return res.sendStatus(400);
+    try {
+      const data = await routeFetch("/route/v1/driving/" + values.slice(0,2).join(",") + ";" + values.slice(2).join(",") + "?overview=full&geometries=geojson");
+      res.json(data.routes[0]);
+    } catch { res.status(503).json({message:"Chưa tải được tuyến đường. Hãy thử lại."}); }
   });
   app.get("/api/v1/auth/me", (req, res) => res.json(req.user));
   app.post("/api/v1/auth/logout", async (req, res) => {
@@ -305,6 +368,22 @@ export function createApp({
         }
       : { invoiceState: "PENDING_CREATION" };
   }
+  app.post("/api/v1/operator/stations/upload-image", (req, res) => {
+    if (req.user.role !== "MANAGER")
+      return error(req, res, 403, "ACCESS_DENIED", "Chỉ người quản lý được tải ảnh trạm.");
+    const dataUrl = typeof req.body?.dataUrl === "string" ? req.body.dataUrl : "";
+    const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match)
+      return error(req, res, 400, "VALIDATION_ERROR", "Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.");
+    const ext = match[1] === "jpeg" ? "jpg" : match[1];
+    const buf = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
+    if (!buf.length || buf.length > 3.5 * 1024 * 1024)
+      return error(req, res, 400, "VALIDATION_ERROR", "Kích thước ảnh tối đa 3.5 MB.");
+    mkdirSync(uploadsDir, { recursive: true });
+    const filename = `st-${randomUUID().slice(0, 12)}.${ext}`;
+    writeFileSync(join(uploadsDir, filename), buf);
+    return res.status(201).json({ imageUrl: `/uploads/stations/${filename}` });
+  });
   app.get("/api/v1/bookings/:id", async (req, res) => {
     const result = await upstream(
       "operations",
@@ -327,6 +406,66 @@ export function createApp({
     const view = await invoiceFor(req, result.body);
     return view.failure ? reply(req, res, view.failure) : res.json(view);
   });
+  app.get("/api/v1/sessions/:id/invoice/pdf", async (req, res) => {
+    const result = await upstream(
+      "operations",
+      `/api/v1/sessions/${encodeURIComponent(req.params.id)}`,
+      { headers: context(req, req.user) },
+    );
+    if (result.status !== 200) return reply(req, res, result);
+    const view = await invoiceFor(req, result.body, true);
+    if (view.failure) return reply(req, res, view.failure);
+    if (view.invoiceState !== "AVAILABLE" || !view.invoice)
+      return error(
+        req,
+        res,
+        409,
+        "INVOICE_NOT_READY",
+        "Phiếu thanh toán chưa sẵn sàng để xuất PDF.",
+      );
+    const pdf = await generateInvoicePdfBuffer({
+      invoice: view.invoice,
+      session: result.body,
+      paymentAttempts: view.paymentAttempts || [],
+    });
+    const safeName = String(view.invoice.invoiceId || "invoice").replace(/[^A-Za-z0-9_-]/g, "");
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="hoa-don-${safeName}.pdf"`,
+      "Cache-Control": "no-store",
+    });
+    return res.send(pdf);
+  });
+  app.get("/api/v1/operator/sales/:id/invoice/pdf", async (req, res) => {
+    const result = await upstream(
+      "operations",
+      `/internal/v1/operator/sales/${encodeURIComponent(req.params.id)}`,
+      { headers: context(req, req.user) },
+    );
+    if (result.status !== 200) return reply(req, res, result);
+    const view = await invoiceFor(req, result.body.session, true);
+    if (view.failure) return reply(req, res, view.failure);
+    if (view.invoiceState !== "AVAILABLE" || !view.invoice)
+      return error(
+        req,
+        res,
+        409,
+        "INVOICE_NOT_READY",
+        "Giao dịch này chưa có hóa đơn để xuất PDF.",
+      );
+    const pdf = await generateInvoicePdfBuffer({
+      invoice: view.invoice,
+      session: result.body.session,
+      paymentAttempts: view.paymentAttempts || [],
+    });
+    const safeName = String(view.invoice.invoiceId || "invoice").replace(/[^A-Za-z0-9_-]/g, "");
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="hoa-don-${safeName}.pdf"`,
+      "Cache-Control": "no-store",
+    });
+    return res.send(pdf);
+  });
   app.get("/api/v1/operator/sales/:id", async (req, res) => {
     const result = await upstream(
       "operations",
@@ -339,8 +478,22 @@ export function createApp({
       ? reply(req, res, view.failure)
       : res.json({ ...result.body, ...view });
   });
+  async function stripeInfo(path) {
+    const response=await fetch(paymentUrl+path,{
+      headers:{"X-Internal-Key":internalKey},signal:AbortSignal.timeout(2000),
+      redirect:"error"
+    });
+    if(!response.ok)throw new Error("Payment unavailable");
+    return response.json();
+  }
   app.use("/api/v1", async (req, res) => {
     const suffix = req.path;
+    const walletRead = suffix.match(/^\/notifications\/wallet(?:%3A|:)([\w-]+)\/read$/i);
+    if (req.user.role === "CUSTOMER" && req.method === "POST" && walletRead) {
+      return reply(req,res,await upstream("billing",
+        `/api/v1/wallet/notifications/${walletRead[1]}/read`,
+        {method:"POST",headers:context(req,req.user),body:{}}));
+    }
     const isBilling =
       (["GET", "POST"].includes(req.method) &&
         /^\/invoices\/[^/]+\/payment-attempts$/.test(suffix)) ||
@@ -355,9 +508,28 @@ export function createApp({
     );
     if (!isBilling && !isOperations && !isIdentity)
       return error(req, res, 404, "NOT_FOUND", "Không tìm thấy tài nguyên.");
+    const sharedAnalytics = suffix === "/operator/analytics/utilization";
+    if (suffix.startsWith("/admin/") && req.user.role !== "ADMIN" ||
+        suffix.startsWith("/operator/") && req.user.role !== "MANAGER" &&
+          !(sharedAnalytics && req.user.role === "ADMIN"))
+      return error(req, res, 403, "ACCESS_DENIED", "Tài khoản không có quyền thực hiện thao tác này.");
+    if (req.method === "POST" && suffix === "/operator/stations" && !canCreateStation(req.user))
+      return error(req, res, 403, "ACCESS_DENIED", "Chưa được cấp quyền tạo trạm.");
+    const paymentAttempt=paymentUrl && isBilling && suffix.startsWith("/invoices/") && suffix.endsWith("/payment-attempts");
+    if((paymentAttempt || suffix==="/wallet/topups") && req.method==="POST"){
+      const info=await stripeInfo("/health").catch(()=>null);
+      if(!info?.ready || info.provider!=="stripe")
+        return error(req,res,503,"STRIPE_UNAVAILABLE","Stripe Test chưa sẵn sàng. Vui lòng thử lại sau.");
+    }
     const query = req.originalUrl.includes("?")
       ? req.originalUrl.slice(req.originalUrl.indexOf("?"))
       : "";
+    const includeWallet = req.user.role === "CUSTOMER" &&
+      (suffix === "/notifications" || suffix === "/notifications/read-all");
+    const walletFeed = includeWallet ? upstream("billing", "/api/v1/wallet"+suffix, {
+      method:req.method, headers:context(req,req.user),
+      ...(req.method === "POST" ? {body:{}} : {}),
+    }).catch(() => null) : null;
     const result = await upstream(
       isBilling ? "billing" : isIdentity ? "identity" : "operations",
       `/api/v1${suffix}${query}`,
@@ -367,53 +539,375 @@ export function createApp({
         ...(req.method === "POST" ? { body: req.body || {} } : {}),
       },
     );
+    if (includeWallet && result.status === 200) {
+      const wallet = await walletFeed;
+      if (req.method === "POST" && wallet?.status !== 200)
+        return error(req,res,503,"WALLET_UNAVAILABLE","Chưa thể đánh dấu thông báo ví đã đọc.");
+      if (req.method === "GET" && wallet?.status === 200 && Array.isArray(wallet.body.items)) {
+        const limit = Math.min(50, Math.max(1, Math.trunc(Number(req.query.limit || 30)) || 30));
+        result.body.items = [...result.body.items,...wallet.body.items]
+          .sort((a,b) => Date.parse(b.createdAt)-Date.parse(a.createdAt)).slice(0,limit);
+        result.body.unreadCount += Number(wallet.body.unreadCount);
+      }
+    }
+    // Billing checks invoice ownership before we attach any checkout details.
+    if (suffix === "/wallet" && result.status === 200) {
+      res.set("Cache-Control","no-store");
+      const info = await stripeInfo("/health").catch(() => null);
+      result.body.ready = info?.provider === "stripe" && info.ready === true;
+      if (result.body.ready) await Promise.all(result.body.items
+        .filter(item => item.status === "PENDING")
+        .map(async item => {
+          const checkout = await stripeInfo("/internal/v1/checkout/"+encodeURIComponent(item.id)).catch(() => null);
+          if (checkout?.checkoutUrl?.startsWith("https://checkout.stripe.com/"))
+            item.url = checkout.checkoutUrl;
+        }));
+    }
+    if(paymentAttempt && req.method==="GET" && result.status===200){
+      res.set("Cache-Control","no-store");
+      const pending=result.body.paymentAttempts.find(a=>["PENDING","VERIFY_PENDING"].includes(a.status));
+      try{
+        const info=await stripeInfo("/health");
+        result.body.stripeReady=info.provider==="stripe" && info.ready===true;
+        const last=result.body.paymentAttempts.at(-1);
+        if(!pending && last?.status==="FAILED" && result.body.stripeReady){
+          const failure=await stripeInfo("/internal/v1/checkout/"+encodeURIComponent(last.attemptId));
+          if(failure.reason==="AMOUNT_TOO_SMALL")
+            result.body.checkout={state:"FAILED",reason:failure.reason};
+        }
+        if(pending && result.body.stripeReady){
+          const checkout=await stripeInfo("/internal/v1/checkout/"+encodeURIComponent(pending.attemptId));
+          if(checkout.checkoutUrl && !checkout.checkoutUrl.startsWith("https://checkout.stripe.com/"))
+            throw new Error("Invalid Stripe Checkout URL");
+          result.body.checkout=checkout;
+        }
+      }catch{result.body.stripeReady=false;}
+    }
+    if (suffix === "/stations" && result.status === 200 && req.query.lat !== undefined && req.query.lng !== undefined) {
+      try {
+        const all = [...result.body.items];
+        let cursor = result.body.nextCursor;
+        while (cursor) {
+          const q = new URLSearchParams(req.query);
+          q.set("cursor", cursor);
+          const page = await upstream("operations", "/api/v1/stations?" + q, { method: "GET", headers: context(req, req.user) });
+          if (page.status !== 200) throw new Error();
+          all.push(...page.body.items);
+          cursor = page.body.nextCursor;
+        }
+        const origin = [Number(req.query.lng), Number(req.query.lat)];
+        if (!origin.every(Number.isFinite) || all.length > 200) throw new Error();
+        for (let start = 0; start < all.length; start += 40) {
+          const batch = all.slice(start, start + 40);
+          const points = [origin, ...batch.map(s => [s.longitude,s.latitude])].map(p => p.join(",")).join(";");
+          const data = await routeFetch("/table/v1/driving/" + points + "?sources=0&annotations=distance,duration");
+          batch.forEach((s,i) => {
+            const meters=data.distances[0][i+1];
+            s.distanceKm = Number.isFinite(meters) ? meters/1000 : null;
+            s.drivingMinutes = data.durations[0][i+1] / 60;
+          });
+        }
+        result.body.items = all.filter(s => s.distanceKm !== null).sort((a,b)=>a.distanceKm-b.distanceKm || a.stationId.localeCompare(b.stationId));
+        result.body.nextCursor = null;
+      } catch {
+        return error(req,res,503,"ROUTING_UNAVAILABLE","Chưa tính được đường lái xe. Vui lòng thử lại sau.");
+      }
+    }
     reply(req, res, result);
   });
   const fallbackPlaces = [
-    { label: "29 Trần Văn Ơn, Quy Nhơn Nam, Gia Lai", lat: 13.7559, lng: 109.2155 },
-    { label: "Quy Nhơn Nam, Gia Lai", lat: 13.7563, lng: 109.2152 },
-    { label: "Nguyễn Huệ, Quận 1, TP.HCM", lat: 10.7745, lng: 106.7035 },
-    { label: "Trung tâm Quận 1, TP.HCM", lat: 10.7769, lng: 106.7009 },
-    { label: "Võ Văn Ngân, TP. Thủ Đức, TP.HCM", lat: 10.8506, lng: 106.7719 },
-    { label: "TP. Thủ Đức, TP.HCM", lat: 10.8491, lng: 106.7537 },
-    { label: "Quận Bình Thạnh, TP.HCM", lat: 10.8106, lng: 106.7091 },
-    { label: "Quận 7, TP.HCM", lat: 10.734, lng: 106.7218 },
-    { label: "Sân bay Tân Sơn Nhất, Tân Bình, TP.HCM", lat: 10.8185, lng: 106.6588 },
-    { label: "TP. Quy Nhơn, Bình Định", lat: 13.7829, lng: 109.2197 },
-    { label: "TP. Nha Trang, Khánh Hòa", lat: 12.2388, lng: 109.1967 },
-    { label: "Quận Hải Châu, Đà Nẵng", lat: 16.0678, lng: 108.2208 },
-    { label: "TP. Huế, Thừa Thiên Huế", lat: 16.4637, lng: 107.5909 },
-    { label: "Quận Hoàn Kiếm, Hà Nội", lat: 21.0285, lng: 105.8542 },
-    { label: "TP. Hải Phòng", lat: 20.8449, lng: 106.6881 },
-    { label: "TP. Cần Thơ", lat: 10.0452, lng: 105.7469 },
-    { label: "TP. Đà Lạt, Lâm Đồng", lat: 11.9404, lng: 108.4583 },
-    { label: "TP. Vũng Tàu, Bà Rịa - Vũng Tàu", lat: 10.346, lng: 107.0843 },
-    { label: "TP. Biên Hòa, Đồng Nai", lat: 10.9574, lng: 106.8427 },
+    { label: "29 Trần Văn Ơn, Quy Nhơn Nam, Gia Lai", sublabel: "Khu vực Trạm VF988 Quy Nhơn Nam", lat: 13.7559, lng: 109.2155, aliases: ["vf988", "tran van on", "qn", "quy nhon nam"] },
+    { label: "Phường Quy Nhơn Bắc, Gia Lai", sublabel: "Khu vực phía Bắc Quy Nhơn", lat: 13.7958, lng: 109.1716, aliases: ["qnb", "quy nhon bac"] },
+    { label: "Phường Quy Nhơn Đông, Gia Lai", sublabel: "Khu vực phía Đông Quy Nhơn", lat: 13.8169, lng: 109.2775, aliases: ["qnd", "quy nhon dong", "nhon hoi"] },
+    { label: "Phường Quy Nhơn Tây, Gia Lai", sublabel: "Khu vực phía Tây Quy Nhơn", lat: 13.7582, lng: 109.1524, aliases: ["qnt", "quy nhon tay"] },
+    { label: "Đại học Quy Nhơn, An Dương Vương, Quy Nhơn", sublabel: "Trung tâm TP. Quy Nhơn", lat: 13.7591, lng: 109.2186, aliases: ["dhqn", "dai hoc", "an duong vuong"] },
+    { label: "GO! Quy Nhơn, Ghềnh Ráng, Quy Nhơn", sublabel: "Khu đô thị Vũng Chua", lat: 13.7524, lng: 109.2089, aliases: ["go", "bigc", "vung chua", "ghenh rang"] },
+    { label: "Bến xe trung tâm Quy Nhơn", sublabel: "71 Tây Sơn, Ghềnh Ráng", lat: 13.7501, lng: 109.2055, aliases: ["bxqn", "ben xe", "tay son"] },
+    { label: "Biển Ghềnh Ráng · Hàn Mặc Tử, Quy Nhơn", sublabel: "Khu du lịch Ghềnh Ráng", lat: 13.7479, lng: 109.2188, aliases: ["bien", "ghenh rang", "han mac tu"] },
+    { label: "Quảng trường Nguyễn Tất Thành, Quy Nhơn", sublabel: "Trung tâm biển Quy Nhơn", lat: 13.7689, lng: 109.2256, aliases: ["qt", "quang truong", "nguyen tat thanh"] },
+    { label: "TP. Quy Nhơn, Gia Lai", sublabel: "Khu vực trung tâm Quy Nhơn", lat: 13.7829, lng: 109.2197, aliases: ["qn", "quy nhon", "binh dinh"] },
+    { label: "Nguyễn Huệ, Quận 1, TP.HCM", sublabel: "Trung tâm TP. Hồ Chí Minh", lat: 10.7745, lng: 106.7035, aliases: ["q1", "hcm", "sg", "sai gon", "vincom", "dong khoi"] },
+    { label: "Võ Văn Ngân, TP. Thủ Đức, TP.HCM", sublabel: "Khu vực Thủ Đức", lat: 10.8506, lng: 106.7719, aliases: ["td", "thu duc", "hcm", "sg"] },
+    { label: "Quận Bình Thạnh, TP.HCM", sublabel: "TP. Hồ Chí Minh", lat: 10.8106, lng: 106.7091, aliases: ["bt", "binh thanh", "hcm", "sg"] },
+    { label: "Quận 7, TP.HCM", sublabel: "Khu đô thị Phú Mỹ Hưng", lat: 10.734, lng: 106.7218, aliases: ["q7", "pmh", "phu my hung", "hcm"] },
+    { label: "Sân bay Tân Sơn Nhất, Tân Bình, TP.HCM", sublabel: "Cảng hàng không quốc tế", lat: 10.8185, lng: 106.6588, aliases: ["tsn", "san bay", "tan binh", "hcm"] },
+    { label: "Cầu Rồng, Quận Hải Châu, Đà Nẵng", sublabel: "Trung tâm TP. Đà Nẵng", lat: 16.0611, lng: 108.2275, aliases: ["dn", "da nang", "cau rong", "hai chau"] },
+    { label: "Hồ Hoàn Kiếm, Quận Hoàn Kiếm, Hà Nội", sublabel: "Trung tâm Thủ đô Hà Nội", lat: 21.0285, lng: 105.8542, aliases: ["hn", "ha noi", "hoan kiem", "bo ho"] },
+    { label: "Biển Trần Phú, TP. Nha Trang, Khánh Hòa", sublabel: "Trung tâm TP. Nha Trang", lat: 12.2388, lng: 109.1967, aliases: ["nt", "nha trang", "tran phu", "khanh hoa"] },
+    { label: "Bến Ninh Kiều, TP. Cần Thơ", sublabel: "Trung tâm TP. Cần Thơ", lat: 10.0342, lng: 105.7876, aliases: ["ct", "can tho", "ninh kieu"] },
+    { label: "TP. Huế, Thừa Thiên Huế", sublabel: "Khu vực trung tâm Huế", lat: 16.4637, lng: 107.5909, aliases: ["hue", "tth"] },
+    { label: "TP. Đà Lạt, Lâm Đồng", sublabel: "Khu vực trung tâm Đà Lạt", lat: 11.9404, lng: 108.4583, aliases: ["dl", "da lat", "lam dong"] },
+    { label: "TP. Vũng Tàu, Bà Rịa - Vũng Tàu", sublabel: "Khu vực trung tâm Vũng Tàu", lat: 10.346, lng: 107.0843, aliases: ["vt", "vung tau", "brvt"] },
+    { label: "TP. Hải Phòng", sublabel: "Khu vực trung tâm Hải Phòng", lat: 20.8449, lng: 106.6881, aliases: ["hp", "hai phong"] },
+    { label: "TP. Biên Hòa, Đồng Nai", sublabel: "Khu vực trung tâm Biên Hòa", lat: 10.9574, lng: 106.8427, aliases: ["bh", "bien hoa", "dong nai"] },
   ];
-  const nearestFallback = (lat, lng) => {
-    let best = null;
-    let bestD = Infinity;
-    for (const p of fallbackPlaces) {
-      const d = (p.lat - lat) ** 2 + (p.lng - lng) ** 2;
-      if (d < bestD) {
-        bestD = d;
-        best = p;
-      }
-    }
-    return best && bestD < 0.5 ? best.label : "Vị trí hiện tại của bạn";
-  };
   const foldVi = (s) =>
     String(s || "")
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/đ/gi, "d")
       .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
       .trim();
-  app.get("/geocode", async (req, res) => {
-    const q = String(req.query.q || "").trim();
-    if (q.length < 2) return res.json({ items: [] });
+  const acronymOf = (s) =>
+    foldVi(s)
+      .split(" ")
+      .filter(Boolean)
+      .map((w) => w[0])
+      .join("");
+  const scoreMatch = (query, texts = []) => {
+    const q = foldVi(query);
+    if (!q) return 0;
+    const tokens = q.split(" ").filter(Boolean);
+    let best = 0;
+    for (let idx = 0; idx < texts.length; idx++) {
+      const hay = foldVi(texts[idx]);
+      if (!hay) continue;
+      const weight = idx === 0 ? 1.2 : 1;
+      if (hay === q) best = Math.max(best, 130 * weight);
+      else if (hay.startsWith(q)) best = Math.max(best, 110 * weight);
+      else if (hay.includes(q)) best = Math.max(best, 92 * weight);
+      else {
+        const acr = acronymOf(texts[idx]);
+        if (acr && q.length >= 2 && tokens.length === 1 && acr.includes(q)) {
+          best = Math.max(best, 84 * weight);
+        }
+        if (tokens.length > 0 && tokens.every((t) => hay.includes(t))) {
+          best = Math.max(best, 78 * weight);
+        }
+      }
+    }
+    return best;
+  };
+  const remoteGeocodeCache = new Map();
+  async function searchNationwidePlaces(q) {
+    const cacheKey = foldVi(q);
+    if (!cacheKey || q.length < 2) return [];
+    const cached = remoteGeocodeCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < 5 * 60000) return cached.items;
+
+    const photonPromise = (async () => {
+      try {
+        const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&bbox=102.1,8.1,109.5,23.4`;
+        const r = await fetch(url, {
+          headers: { "User-Agent": "TramSac-WebGateway/1.0" },
+          signal: AbortSignal.timeout(2200),
+        });
+        if (!r.ok) return [];
+        const data = await r.json();
+        return (data?.features || [])
+          .filter((f) => {
+            const cc = String(f?.properties?.countrycode || "").toUpperCase();
+            return !cc || cc === "VN";
+          })
+          .map((f) => {
+            const p = f.properties || {};
+            const [lng, lat] = f.geometry?.coordinates || [];
+            const primary = [p.name, p.street && p.street !== p.name ? p.street : ""]
+              .filter(Boolean)
+              .join(", ");
+            const region = [p.locality, p.district, p.city, p.state]
+              .filter((v, idx, arr) => Boolean(v) && v !== p.name && arr.indexOf(v) === idx)
+              .join(", ");
+            return {
+              kind: "place",
+              label: primary || region || q,
+              sublabel: region || p.country || "Việt Nam",
+              lat: Number(lat),
+              lng: Number(lng),
+            };
+          })
+          .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+      } catch {
+        return [];
+      }
+    })();
+
+    const nominatimPromise = (async () => {
+      try {
+        const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=vn&limit=6&addressdetails=1&q=${encodeURIComponent(q)}`;
+        const r = await fetch(url, {
+          headers: {
+            "User-Agent": "TramSac-WebGateway/1.0",
+            "Accept-Language": "vi,en;q=0.8",
+          },
+          signal: AbortSignal.timeout(2400),
+        });
+        if (!r.ok) return [];
+        const data = await r.json();
+        return (Array.isArray(data) ? data : [])
+          .map((d) => {
+            const parts = String(d.display_name || "")
+              .split(",")
+              .map((x) => x.trim())
+              .filter(Boolean);
+            const main = d.name || parts[0] || d.display_name;
+            const rest = parts.filter((p) => p !== main && p !== "Việt Nam").slice(0, 3);
+            return {
+              kind: "place",
+              label: rest.length ? `${main}, ${rest[0]}` : main,
+              sublabel: rest.slice(1).join(", ") || "Địa điểm tại Việt Nam",
+              lat: Number(d.lat),
+              lng: Number(d.lon),
+            };
+          })
+          .filter((x) => Number.isFinite(x.lat) && Number.isFinite(x.lng));
+      } catch {
+        return [];
+      }
+    })();
+
+    const [photonItems, nominatimItems] = await Promise.all([photonPromise, nominatimPromise]);
+    const combined = [...nominatimItems, ...photonItems];
+    if (remoteGeocodeCache.size > 200) remoteGeocodeCache.clear();
+    remoteGeocodeCache.set(cacheKey, { at: Date.now(), items: combined });
+    return combined;
+  }
+  let stationCatalogCache = { at: 0, items: [] };
+  async function getStationSuggestionsCatalog(req) {
+    const now = Date.now();
+    if (now - stationCatalogCache.at < 30000 && stationCatalogCache.items.length) {
+      return stationCatalogCache.items;
+    }
     try {
-      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=vn&limit=5&addressdetails=1&q=${encodeURIComponent(q)}`;
+      const result = await upstream(
+        "operations",
+        "/api/v1/stations?lat=13.7559&lng=109.2155&radiusKm=20000",
+        {
+          method: "GET",
+          headers: {
+            "X-Internal-Key": internalKey,
+            "X-Account-Id": req.user?.accountId || "system",
+            "X-Role": req.user?.role || "CUSTOMER",
+            "X-Service-Name": "gateway",
+            "X-Correlation-Id": req.correlationId,
+          },
+        },
+      );
+      if (result.status === 200 && Array.isArray(result.body?.items)) {
+        stationCatalogCache = { at: now, items: result.body.items };
+        return result.body.items;
+      }
+    } catch {}
+    return stationCatalogCache.items;
+  }
+  app.get("/maps-config", (_req, res) => {
+    res.set("Cache-Control", "no-store");
+    res.json({
+      googleMapsApiKey: String(googleMapsApiKey || "").trim(),
+      defaultMapType: "hybrid",
+    });
+  });
+  app.get("/geocode", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const q = String(req.query.q || "").trim();
+    const [stations, remotePlaces] = await Promise.all([
+      getStationSuggestionsCatalog(req),
+      q.length >= 2 ? searchNationwidePlaces(q) : Promise.resolve([]),
+    ]);
+    if (!q) {
+      const topStations = [...stations]
+        .sort(
+          (a, b) =>
+            Number(Boolean(b.hasHardwareDemo)) - Number(Boolean(a.hasHardwareDemo)) ||
+            Number(b.availablePorts || 0) - Number(a.availablePorts || 0),
+        )
+        .slice(0, 4)
+        .map((s) => ({
+          kind: "station",
+          stationId: s.stationId,
+          label: s.name,
+          sublabel: s.address,
+          lat: Number(s.latitude),
+          lng: Number(s.longitude),
+          availablePorts: s.availablePorts,
+          totalPorts: s.totalPorts,
+          priceVndPerKwh: s.currentPriceVndPerKwh,
+          hasHardwareDemo: Boolean(s.hasHardwareDemo),
+        }));
+      const topPlaces = fallbackPlaces.slice(0, 5).map((p) => ({
+        kind: "place",
+        label: p.label,
+        sublabel: p.sublabel || "Khu vực phổ biến",
+        lat: p.lat,
+        lng: p.lng,
+      }));
+      return res.json({ items: [...topStations, ...topPlaces] });
+    }
+
+    const stationMatches = stations
+      .map((s) => {
+        const base = scoreMatch(q, [s.name, s.address, s.code, (s.connectorTypes || []).join(" ")]);
+        return { s, score: base > 0 ? base + (s.hasHardwareDemo ? 4 : 0) : 0 };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map(({ s }) => ({
+        kind: "station",
+        stationId: s.stationId,
+        label: s.name,
+        sublabel: s.address,
+        lat: Number(s.latitude),
+        lng: Number(s.longitude),
+        availablePorts: s.availablePorts,
+        totalPorts: s.totalPorts,
+        priceVndPerKwh: s.currentPriceVndPerKwh,
+        hasHardwareDemo: Boolean(s.hasHardwareDemo),
+      }));
+
+    const localPlaces = fallbackPlaces
+      .map((p) => ({
+        item: {
+          kind: "place",
+          label: p.label,
+          sublabel: p.sublabel || "Khu vực gợi ý",
+          lat: p.lat,
+          lng: p.lng,
+        },
+        score: scoreMatch(q, [p.label, p.sublabel || "", ...(p.aliases || [])]),
+      }))
+      .filter((x) => x.score > 0);
+
+    const scoredRemote = remotePlaces.map((item) => ({
+      item,
+      score: Math.max(55, scoreMatch(q, [item.label, item.sublabel || ""]) + 10),
+    }));
+
+    const placePool = [...scoredRemote, ...localPlaces]
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.item);
+
+    const seenPlaces = new Set();
+    const places = [];
+    for (const item of placePool) {
+      const coordKey = `${item.lat.toFixed(3)},${item.lng.toFixed(3)}`;
+      const nameKey = foldVi(item.label).slice(0, 40);
+      if (seenPlaces.has(nameKey) || seenPlaces.has(coordKey)) continue;
+      seenPlaces.add(nameKey);
+      seenPlaces.add(coordKey);
+      places.push(item);
+      if (places.length >= 6) break;
+    }
+
+    return res.json({ items: [...stationMatches, ...places] });
+  });
+  app.get("/reverse-geocode", async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const lat = Number(req.query.lat);
+    const lng = Number(req.query.lng);
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lng) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lng) > 180
+    ) {
+      return res.status(400).json({ label: "" });
+    }
+    // Prefer Nominatim (street/ward/district level) first, then BigDataCloud as fallback.
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=18&addressdetails=1`;
       const r = await fetch(url, {
         headers: {
           "User-Agent": "TramSac-WebGateway/1.0",
@@ -422,24 +916,21 @@ export function createApp({
         signal: AbortSignal.timeout(4500),
       });
       if (r.ok) {
-        const data = await r.json();
-        const items = (Array.isArray(data) ? data : []).map((d) => ({
-          label: d.display_name,
-          lat: Number(d.lat),
-          lng: Number(d.lon),
-        }));
-        if (items.length) return res.json({ items });
+        const d = await r.json();
+        const a = d.address || {};
+        const street = [a.house_number, a.road || a.pedestrian || a.neighbourhood]
+          .filter(Boolean)
+          .join(" ");
+        const area =
+          a.suburb || a.quarter || a.village || a.city_district || a.town || a.county;
+        const city = a.city || a.province || a.state;
+        const parts = [street, area, city].filter(
+          (v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx,
+        );
+        const label = parts.length ? parts.join(", ") : d.display_name;
+        if (label) return res.json({ label, countryCode: a.country_code });
       }
     } catch {}
-    const needle = foldVi(q);
-    const matched = fallbackPlaces.filter((p) => foldVi(p.label).includes(needle));
-    return res.json({ items: matched.slice(0, 5) });
-  });
-  app.get("/reverse-geocode", async (req, res) => {
-    const lat = Number(req.query.lat);
-    const lng = Number(req.query.lng);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng))
-      return res.status(400).json({ label: "" });
     try {
       const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lng)}&localityLanguage=vi`;
       const r = await fetch(bdcUrl, { signal: AbortSignal.timeout(4000) });
@@ -452,54 +943,19 @@ export function createApp({
             ? d.principalSubdivision
             : "",
         ].filter(Boolean);
-        if (parts.length) return res.json({ label: parts.join(", ") });
+        if (parts.length) return res.json({ label: parts.join(", "), countryCode: d.countryCode });
       }
     } catch {}
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&zoom=16&addressdetails=1`;
-      const r = await fetch(url, {
-        headers: {
-          "User-Agent": "TramSac-WebGateway/1.0",
-          "Accept-Language": "vi,en;q=0.8",
-        },
-        signal: AbortSignal.timeout(4500),
-      });
-      if (r.ok) {
-        const d = await r.json();
-        const a = d.address || {};
-        const parts = [
-          a.road || a.pedestrian || a.neighbourhood,
-          a.suburb || a.quarter || a.city_district || a.town || a.county,
-          a.city || a.state,
-        ].filter(Boolean);
-        const label = parts.length ? parts.join(", ") : d.display_name;
-        if (label) return res.json({ label });
-      }
-    } catch {}
-    return res.json({ label: nearestFallback(lat, lng) });
+    return res.json({ label: "" });
   });
-  app.get("/ip-locate", async (_req, res) => {
-    try {
-      const r = await fetch("https://ipwho.is/", {
-        signal: AbortSignal.timeout(4500),
-      });
-      if (r.ok) {
-        const d = await r.json();
-        if (d.success !== false && Number.isFinite(Number(d.latitude)) && Number.isFinite(Number(d.longitude))) {
-          const lat = Number(d.latitude);
-          const lng = Number(d.longitude);
-          const parts = [d.city, d.region && d.region !== d.city ? d.region : ""].filter(Boolean);
-          return res.json({
-            lat,
-            lng,
-            label: parts.length ? parts.join(", ") : nearestFallback(lat, lng),
-          });
-        }
-      }
-    } catch {}
-    return res.status(503).json({ error: "IP_LOCATE_UNAVAILABLE" });
-  });
-  app.use(express.static(publicDir, { index: "index.html", maxAge: 0 }));
+  app.use("/uploads/stations", express.static(uploadsDir, { maxAge: "1d" }));
+  app.use(
+    express.static(publicDir, {
+      index: "index.html",
+      maxAge: 0,
+      setHeaders: (res) => res.setHeader("Cache-Control", "no-cache"),
+    }),
+  );
   app.use((req, res) =>
     error(req, res, 404, "NOT_FOUND", "Không tìm thấy tài nguyên."),
   );

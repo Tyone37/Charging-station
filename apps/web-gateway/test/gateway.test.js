@@ -208,6 +208,8 @@ test("unfinalized sessions do not request invoices even when their status is ter
 });
 test("operator aggregate uses Operations-authorized links and keeps Operations data when Billing is down", async (t) => {
   const { call, calls } = await fixture(t, (service, path) => {
+    if (path.endsWith("/sessions/validate"))
+      return { status: 200, body: { accountId: "manager", role: "MANAGER" } };
     if (
       service === "operations" &&
       path.startsWith("/internal/v1/operator/sales/")
@@ -242,4 +244,11 @@ test("operator aggregate uses Operations-authorized links and keeps Operations d
     /bookingId=booking-allowed&stationId=station-allowed/,
   );
   assert.equal(billing.path.includes("forged"), false);
+});
+
+test("reverse-geocode validates coordinate ranges and ip-locate is removed", async (t) => {
+  const { call } = await fixture(t);
+  assert.equal((await call("/reverse-geocode?lat=999&lng=109")).status, 400);
+  assert.equal((await call("/reverse-geocode?lat=13.75&lng=-200")).status, 400);
+  assert.equal((await call("/ip-locate")).status, 404);
 });

@@ -12,9 +12,15 @@ const app = createApp({
   internalKey: env.INTERNAL_KEY,
   publicOrigin: env.PUBLIC_ORIGIN || `http://localhost:${port}`,
   secureCookie: env.COOKIE_SECURE === "true",
+  googleMapsApiKey: env.GOOGLE_MAPS_API_KEY || "",
 });
 const server = app.listen(port, "0.0.0.0", () =>
   console.log(`Gateway listening on ${port}`),
 );
-process.on("SIGTERM", () => server.close());
-process.on("SIGINT", () => server.close());
+const phone = app.locals.phone.listen(3011, "0.0.0.0");
+function shutdown() {
+  phone.close();
+  server.close();
+}
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);

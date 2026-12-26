@@ -40,6 +40,10 @@ class PaymentEvidenceService {
     var proof =
         authenticate(
             sourceId, sent, signature, method, path, raw, expectedAttempt, expectedInvoice);
+    return recordEvidence(sourceId, sent, signature, method, path, raw, proof);
+  }
+
+  private Evidence recordEvidence(String sourceId, String sent, String signature, String method, String path, String raw, Map<String,Object> proof) {
     return tx.execute(
         t -> {
           billing.lockPaymentEvent(BillingService.text(proof, "eventId"));
@@ -153,7 +157,10 @@ class PaymentEvidenceService {
       String sourceId, String sent, String signature, String method, String path, String raw) {
     return tx.execute(
         t -> {
-          var evidence = receive(sourceId, sent, signature, method, path, raw);
+          var proof = authenticate(sourceId, sent, signature, method, path, raw, null, null);
+          if (proof.get("attemptId").toString().startsWith("wallet-"))
+            return WalletService.credit(db, proof);
+          var evidence = recordEvidence(sourceId, sent, signature, method, path, raw, proof);
           if (evidence.conflict())
             return Api.conflict("PAYMENT_CONFLICT", "Chứng cứ thanh toán mâu thuẫn");
           return billing.applyProof(evidence.proof());

@@ -14,12 +14,15 @@ class BillingController {
   private final PaymentEvidenceService evidence;
   private final OperatorAuthorization authorization;
   private final String internal;
+  private final WalletService wallet;
 
   BillingController(
       BillingService service,
       PaymentEvidenceService evidence,
       OperatorAuthorization authorization,
+      WalletService wallet,
       @Value("${internal.key}") String key) {
+    this.wallet = wallet;
     if (key.isBlank()) throw new IllegalStateException("INTERNAL_KEY is required");
     this.service = service;
     this.evidence = evidence;
@@ -43,6 +46,37 @@ class BillingController {
     if (customerOnly && !"CUSTOMER".equalsIgnoreCase(role))
       throw new Api.Error(403, "ACCESS_DENIED", "Không đủ quyền");
     return account;
+  }
+
+  @GetMapping("/api/v1/wallet/notifications")
+  Map<String,Object> walletNotifications(HttpServletRequest req) {
+    return wallet.notifications(actor(req,true));
+  }
+
+  @PostMapping("/api/v1/wallet/notifications/{id}/read")
+  Map<String,Object> readWalletNotification(HttpServletRequest req,@PathVariable String id) {
+    return wallet.markRead(actor(req,true),id);
+  }
+
+  @PostMapping("/api/v1/wallet/notifications/read-all")
+  Map<String,Object> readAllWalletNotifications(HttpServletRequest req) {
+    return wallet.markRead(actor(req,true),null);
+  }
+
+  @GetMapping("/api/v1/wallet")
+  Map<String,Object> wallet(HttpServletRequest req) {
+    return wallet.view(actor(req,true));
+  }
+
+  @PostMapping("/api/v1/wallet/topups")
+  Map<String,Object> topup(HttpServletRequest req, @RequestHeader("Idempotency-Key") String key,
+      @RequestBody Map<String,Object> body) {
+    return wallet.topup(actor(req,true),key,body);
+  }
+
+  @PostMapping("/api/v1/wallet/pay/{id}")
+  Map<String,Object> walletPayment(HttpServletRequest req,@PathVariable String id) {
+    return wallet.pay(actor(req,true),id);
   }
 
   @GetMapping("/health")
