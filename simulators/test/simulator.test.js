@@ -133,3 +133,20 @@ test("payment duplicate produces one reference across restart and rejects change
   );
   assert.throws(() => sim.charge("attempt-2", input), /ALREADY_PAID/);
 });
+
+test("extension moves the automatic stop once and cannot shorten or restart a session",()=>{
+  const {sim,advance}=fixture();
+  sim.speed=1;
+  sim.command("start",command);
+  const request={...command,kind:"EXTEND",stopAt:"2026-12-01T03:45:00Z"};
+  const ack=sim.command("extend",request);
+  assert.equal(ack.stopAt,request.stopAt);
+  assert.deepEqual(sim.command("extend",request),ack);
+  sim.command("late",{...request,stopAt:"2026-12-01T03:35:00Z"});
+  advance(31*60000);
+  assert.equal(sim.state.sessions["session-1"].stopped,false);
+  advance(14*60000);
+  assert.equal(sim.state.sessions["session-1"].stopped,true);
+  sim.command("after",{...request,stopAt:"2026-12-01T04:00:00Z"});
+  assert.equal(sim.state.sessions["session-1"].stopAt,request.stopAt);
+});

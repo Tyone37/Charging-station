@@ -25,7 +25,7 @@ test(
         "admin",
       process.env.E2E_ADMIN_PASSWORD ||
         process.env.ADMIN_PASSWORD ||
-        "LocalAdmin123!",
+        "Demo123!",
     );
     const createAccount = async (identifier, role, stationCreate = false) => {
       const response = await admin("/admin/accounts", {

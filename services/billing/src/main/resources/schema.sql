@@ -21,3 +21,20 @@ CREATE TABLE IF NOT EXISTS collections(invoice_id VARCHAR(64) PRIMARY KEY, attem
 CREATE TABLE IF NOT EXISTS payment_outbox(attempt_id VARCHAR(64) PRIMARY KEY, kind VARCHAR(16) NOT NULL, next_at BIGINT NOT NULL, lease_until BIGINT NOT NULL DEFAULT 0, done BOOLEAN NOT NULL DEFAULT FALSE, failures INT NOT NULL DEFAULT 0, FOREIGN KEY(attempt_id) REFERENCES payment_attempts(attempt_id));
 CREATE TABLE IF NOT EXISTS payment_rejections(event_id VARCHAR(128) PRIMARY KEY, code VARCHAR(40) NOT NULL);
 CREATE TABLE IF NOT EXISTS payment_terminal_proofs(attempt_id VARCHAR(64) PRIMARY KEY, proof_hash VARCHAR(64) NOT NULL);
+CREATE TABLE IF NOT EXISTS wallets(
+ customer_id VARCHAR(128) PRIMARY KEY, balance BIGINT NOT NULL DEFAULT 0 CHECK(balance>=0)
+);
+CREATE TABLE IF NOT EXISTS wallet_entries(
+ entry_id VARCHAR(64) PRIMARY KEY, customer_id VARCHAR(128) NOT NULL, amount BIGINT NOT NULL,
+ status VARCHAR(16) NOT NULL, created_at BIGINT NOT NULL, next_at BIGINT NOT NULL DEFAULT 0,
+ invoice_id VARCHAR(64) UNIQUE, payment_ref VARCHAR(128) UNIQUE, request_hash VARCHAR(64) UNIQUE,
+ FOREIGN KEY(customer_id) REFERENCES wallets(customer_id)
+);
+CREATE TABLE IF NOT EXISTS wallet_notifications(
+ entry_id VARCHAR(64) PRIMARY KEY, customer_id VARCHAR(128) NOT NULL,
+ notified_at BIGINT NOT NULL, is_read BOOLEAN NOT NULL DEFAULT FALSE,
+ FOREIGN KEY(entry_id) REFERENCES wallet_entries(entry_id),
+ INDEX wallet_notifications_user(customer_id,notified_at)
+);
+INSERT IGNORE INTO wallet_notifications(entry_id,customer_id,notified_at)
+ SELECT entry_id,customer_id,created_at FROM wallet_entries WHERE status IN ('SUCCEEDED','FAILED');

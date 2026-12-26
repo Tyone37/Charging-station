@@ -210,6 +210,9 @@ test(
         await assert.rejects(m.createStation(admin, "create", body), {
           code: "ACCESS_DENIED",
         });
+        await assert.rejects(m.createStation({ ...customer, stationCreate: true }, "create", body), {
+          code: "ACCESS_DENIED",
+        });
         const result = await m.createStation(manager, "create", body);
         stationId = result.body.stationId;
         assert.equal(result.status, 201);

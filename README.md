@@ -1,5 +1,7 @@
 # Hệ thống trạm sạc xe điện
 
+Thanh toán qua [Stripe Checkout ở chế độ thử nghiệm](docs/stripe.md). Chưa có khóa test thì nút thanh toán bị khóa.
+
 ## Chạy bản P1 và P2
 
 Cài Docker Desktop và mở Docker trước khi chạy.
@@ -40,7 +42,7 @@ services/operations/       Express 5, trạm/giá, đặt chỗ và phiên sạc
 services/billing/          Spring Boot, phiếu và thanh toán
 services/registry/         Spring Boot, đăng ký và tra cứu dịch vụ
 simulators/chargers/       Hai thuật toán thiết bị mô phỏng A/B
-simulators/payment/        Nguồn kết quả thanh toán mô phỏng
+simulators/payment/        Cổng Stripe Test và dữ liệu giả lập riêng cho kiểm thử
 tests/end-to-end/          Luồng xuyên dịch vụ
 db/bootstrap.sql          Ba lược đồ và tài khoản MySQL
 ```
@@ -72,6 +74,7 @@ Chạy kiểm thử xuyên dịch vụ từ thư mục gốc sau khi Compose s�
 $env:RUN_E2E="1"
 node --test tests/end-to-end/p1.test.mjs
 node --test tests/end-to-end/p2.test.mjs
+node --test tests/end-to-end/roles.test.mjs
 ```
 
 Bộ E2E dùng các tài khoản mẫu và tạo dữ liệu thử. Nó chỉnh giờ bắt đầu của lượt đặt thử trong MySQL để kiểm tra START ngay, khởi động lại Vận hành và tạm dừng/khởi động Thu phí để kiểm tra phục hồi. Chạy trên môi trường demo/kiểm thử của nhóm. Mọi ca đều truy cập nghiệp vụ qua Gateway.

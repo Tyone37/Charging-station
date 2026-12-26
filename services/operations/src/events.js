@@ -288,8 +288,34 @@ export class DeviceEvents {
       return success;
     }
     if (e.eventType === "SESSION_SIGNAL") {
-      if (s.started_at && isOpen(s.status))
+      if (s.started_at && isOpen(s.status)) {
         await this.ops.queueCommand(c, s, "STOP", e.reason);
+        if (this.ops.smart) {
+          if (e.reason === "VEHICLE_FULL") {
+            await this.ops.smart.notify(c, {
+              accountId: s.customer_id,
+              kind: "BATTERY_FULL",
+              severity: "SUCCESS",
+              title: "Xe đã sạc đầy pin!",
+              message: `Phiên sạc tại cổng ${s.port_id} đã đạt mức pin mục tiêu và đang tự động ngắt an toàn.`,
+              sessionId: s.session_id,
+              bookingId: b.booking_id,
+              stationId: s.station_id,
+            });
+          } else if (e.reason === "DEVICE_FAULT") {
+            await this.ops.smart.notify(c, {
+              accountId: s.customer_id,
+              kind: "DEVICE_FAULT",
+              severity: "ERROR",
+              title: "Cảnh báo sự cố trụ sạc",
+              message: `Thiết bị tại cổng ${s.port_id} vừa báo lỗi kỹ thuật. Phiên sạc đã được dừng khẩn cấp để bảo vệ xe.`,
+              sessionId: s.session_id,
+              bookingId: b.booking_id,
+              stationId: s.station_id,
+            });
+          }
+        }
+      }
       return success;
     }
     if (e.eventType === "METER") {
@@ -393,7 +419,8 @@ export class DeviceEvents {
       );
       if (!s.started_at) {
         const outOfWindow =
-          new Date(e.occurredAt) < new Date(b.start_at) ||
+          (new Date(e.occurredAt) < new Date(b.start_at) &&
+            !(s.source_id==="esp-demo" && +new Date(s.accepted_at)>=+new Date(b.start_at)-600000)) ||
           new Date(e.occurredAt) >= new Date(b.end_at) ||
           new Date(e.occurredAt) < new Date(s.accepted_at);
         const needsReview = Boolean(
@@ -412,6 +439,18 @@ export class DeviceEvents {
         s.started_at = new Date(e.occurredAt);
         s.status = "CHARGING";
         s.needs_review = needsReview;
+        if (this.ops.smart) {
+          await this.ops.smart.notify(c, {
+            accountId: s.customer_id,
+            kind: "CHARGING_STARTED",
+            severity: "INFO",
+            title: "Bắt đầu sạc thành công",
+            message: `Phiên sạc tại ${b.station_label} (${b.port_label}) đã bắt đầu cấp điện.`,
+            sessionId: s.session_id,
+            bookingId: b.booking_id,
+            stationId: s.station_id,
+          });
+        }
         // Energy starts at zero; START confirmation may contain that reading.
         if (e.energyWh !== undefined && e.energyWh !== "0")
           return this.reject(c, s, "START_ENERGY_NOT_ZERO", e);
@@ -451,7 +490,13 @@ export class DeviceEvents {
         const rejected = await this.finalReading(c, s, e);
         if (rejected) return rejected;
       }
-      await this.finalize(c, s, b);
+      if(s.source_id==="esp-demo" && Number(s.rated_power_w_snapshot)!==7000){
+        const status=s.stop_reason==="DEVICE_FAULT"?"INTERRUPTED":"COMPLETED";
+        await rows(c,"UPDATE charging_session SET status=?,finalized_at=?,pending_reason=NULL WHERE session_id=?",[status,sqlTime(this.ops.now()),s.session_id]);
+        s.finalized_at=new Date(this.ops.now());s.status=status;
+        await this.release(c,s,b);
+        await this.ops.smart.notify(c,{accountId:s.customer_id,kind:"DEMO_STOP",title:s.stop_reason==="VEHICLE_FULL"?"Xe đã sạc đầy":"Đã ngắt đầu ra sạc",message:"Phiên sạc đã kết thúc.",sessionId:s.session_id,stationId:s.station_id});
+      }else await this.finalize(c, s, b);
     }
     return success;
   }
@@ -482,24 +527,51 @@ export class DeviceEvents {
     if (!existing)
       await rows(
         c,
-        "INSERT INTO meter_reading(session_id,sequence_no,energy_wh,power_w,occurred_at,is_final) VALUES (?,?,?,?,?,?)",
+        "INSERT INTO meter_reading(session_id,sequence_no,energy_wh,power_w,soc_pct,occurred_at,is_final) VALUES (?,?,?,?,?,?,?)",
         [
           s.session_id,
           e.sequence,
           e.energyWh,
           e.powerW ?? null,
+          e.socPct ?? null,
           sqlTime(e.occurredAt),
           Boolean(e.final),
         ],
       );
     if (!s.last_meter_at || at >= new Date(s.last_meter_at).getTime()) {
+      const prevSoc = s.current_soc_pct;
+      const nextSoc =
+        e.socPct !== undefined && e.socPct !== null
+          ? Number(e.socPct)
+          : s.current_soc_pct;
+      const nextPower = e.powerW ?? s.last_power_w ?? null;
       await rows(
         c,
-        "UPDATE charging_session SET version=version+1,last_energy_wh=?,last_meter_at=? WHERE session_id=?",
-        [e.energyWh, sqlTime(e.occurredAt), s.session_id],
+        "UPDATE charging_session SET version=version+1,last_energy_wh=?,last_meter_at=?,current_soc_pct=?,last_power_w=? WHERE session_id=?",
+        [e.energyWh, sqlTime(e.occurredAt), nextSoc, nextPower, s.session_id],
       );
       s.last_energy_wh = e.energyWh;
       s.last_meter_at = new Date(e.occurredAt);
+      s.current_soc_pct = nextSoc;
+      s.last_power_w = nextPower;
+      if (
+        this.ops.smart &&
+        nextSoc != null &&
+        nextSoc >= 80 &&
+        (prevSoc == null || prevSoc < 80) &&
+        nextSoc < 100
+      ) {
+        await this.ops.smart.notify(c, {
+          accountId: s.customer_id,
+          kind: "BATTERY_80_PERCENT",
+          severity: "INFO",
+          title: `Pin xe đã đạt ${nextSoc}%`,
+          message: `Phiên sạc tại cổng ${s.port_id} đã đạt mức pin ${nextSoc}% — tối ưu để bảo vệ tuổi thọ pin.`,
+          sessionId: s.session_id,
+          bookingId: s.booking_id,
+          stationId: s.station_id,
+        });
+      }
     }
     if (e.final) return this.finalReading(c, s, e);
     return null;
@@ -588,6 +660,21 @@ export class DeviceEvents {
       payload,
       payload.correlationId,
     );
+    if (this.ops.smart) {
+      await this.ops.smart.notify(c, {
+        accountId: s.customer_id,
+        kind: "INVOICE_READY",
+        severity: status === "INTERRUPTED" ? "WARNING" : "SUCCESS",
+        title:
+          status === "INTERRUPTED"
+            ? "Phiên sạc kết thúc gián đoạn · Đã chốt số đo"
+            : "Phiên sạc hoàn tất · Sẵn sàng xuất hóa đơn",
+        message: `Đã ghi nhận ${(Number(s.final_energy_wh) / 1000).toFixed(3)} kWh tại ${b.station_label}. Bạn có thể thanh toán và tải hóa đơn điện tử PDF.`,
+        sessionId: s.session_id,
+        bookingId: b.booking_id,
+        stationId: b.station_id,
+      });
+    }
     await this.release(c, s, b);
   }
   async release(c, s, b) {

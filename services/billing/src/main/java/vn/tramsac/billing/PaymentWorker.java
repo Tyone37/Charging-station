@@ -58,6 +58,28 @@ class PaymentWorker {
     }
   }
 
+  @Scheduled(fixedDelay = 1000)
+  void syncWallet() throws Exception {
+    long now = System.currentTimeMillis();
+    var jobs = db.queryForList("SELECT entry_id,amount FROM wallet_entries WHERE status='PENDING' AND next_at<=? ORDER BY next_at LIMIT 1", now);
+    if (jobs.isEmpty()) return;
+    var job = jobs.getFirst();
+    String id = value(job,"entry_id");
+    if (db.update("UPDATE wallet_entries SET next_at=? WHERE entry_id=? AND status='PENDING' AND next_at<=?",now+15000,id,now)==0) return;
+    String path = "/internal/v1/simulated-charges/" + id;
+    String body = json.writeValueAsString(Map.of("invoiceId",id,"amountVnd",value(job,"amount"),"currency","VND"));
+    var request = HttpRequest.newBuilder(URI.create(url+path)).timeout(Duration.ofSeconds(5))
+        .header("X-Internal-Key",key).header("Content-Type","application/json")
+        .PUT(HttpRequest.BodyPublishers.ofString(body)).build();
+    var result = client.send(request,HttpResponse.BodyHandlers.ofString());
+    if (result.statusCode()!=200) return;
+    var headers = result.headers();
+    var proof = evidence.authenticate(headers.firstValue("X-Source-Id").orElse(null),
+        headers.firstValue("X-Sent-At").orElse(null), headers.firstValue("X-Signature").orElse(null),
+        "PUT",path,result.body(),id,id);
+    tx.execute(t -> WalletService.credit(db,proof));
+  }
+
   private Map<String, Object> claim() {
     return tx.execute(
         t -> {

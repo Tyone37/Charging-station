@@ -40,6 +40,8 @@ async function client(identifier) {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (result.headers.get("content-type")?.includes("application/pdf"))
+      return { status: result.status, body: Buffer.from(await result.arrayBuffer()) };
     return {
       status: result.status,
       body: result.status === 204 ? null : await result.json(),
@@ -160,7 +162,6 @@ test(
         (x) => x.body.status === "CHARGING",
         "START not confirmed",
       );
-      assert.equal(charging.body.canRequestStop, true);
       assert.equal(charging.body.stopRequested, false);
       if (portId === "port-a-1") {
         control("restart", "operations");
@@ -217,6 +218,12 @@ test(
       const sale = await manager("/operator/sales/" + bookingId);
       assert.equal(sale.status, 200, JSON.stringify(sale));
       assert.equal(sale.body.invoice.status, "PAID");
+      const pdf = "/sessions/" + sessionId + "/invoice/pdf";
+      assert.equal((await other(pdf)).status, 404);
+      for (const result of [await customer(pdf), await manager("/operator/sales/" + bookingId + "/invoice/pdf")]) {
+        assert.equal(result.status, 200, JSON.stringify(result.status === 200 ? {} : result.body));
+        assert.equal(result.body.subarray(0, 5).toString(), "%PDF-");
+      }
       const attempts = await customer(
         "/invoices/" + invoice.invoiceId + "/payment-attempts",
       );

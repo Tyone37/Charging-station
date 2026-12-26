@@ -1,10 +1,13 @@
 import express from "express";
+import { installIoT } from "./iot.js";
 import { randomUUID, timingSafeEqual, createHmac } from "node:crypto";
 import { ApiError, fail, identifier, verifySource } from "./domain.js";
 import { Operations } from "./operations.js";
 import { DeviceEvents } from "./events.js";
 import { installManagement, stationConfig, adminStations } from "./p2.js";
 import { Workers } from "./workers.js";
+import { SmartFeatures } from "./smart.js";
+import { installRfidAdmin } from "./rfid.js";
 
 export const sameSecret = (a, b) =>
   typeof a === "string" &&
@@ -20,6 +23,8 @@ export function createApp(
     app = express();
   const management = installManagement(ops, events, { env, fetchImpl });
   management.workers = new Workers(ops, events, { env, fetchImpl });
+  const smart = new SmartFeatures(ops);
+  ops.smart = smart;
   const keys = {
     "charger-a": env.CHARGER_A_KEY,
     "charger-b": env.CHARGER_B_KEY,
@@ -42,6 +47,7 @@ export function createApp(
       },
     }),
   );
+  installIoT(app, ops, env, events);
   app.post("/internal/v1/charger/events", async (req, res) => {
     const source = verifySource(
       req.headers,
@@ -114,6 +120,8 @@ export function createApp(
       const result = await handler(req);
       res.status(result.status).json(result.body);
     });
+  get("/api/v1/iot/monitor",r=>ops.espMonitor(r.actor));
+  get("/api/v1/iot/output/:id",r=>ops.demoOutput(r.params.id));
   const internalCaller = (r, allowed) => {
     if (!allowed.includes(r.get("X-Service-Name"))) fail(403, "ACCESS_DENIED");
   };
@@ -129,6 +137,7 @@ export function createApp(
     internalCaller(r, ["gateway"]);
     return management.audit(r.actor, r.query);
   });
+  installRfidAdmin(app, ops);
   get("/api/v1/admin/stations", (r) =>
     adminStations(management, r.actor, r.query),
   );
@@ -271,7 +280,10 @@ export function createApp(
   );
   get("/api/v1/stations", (r) => ops.stations(r.query));
   get("/api/v1/stations/:id", (r) => ops.stationDetail(r.params.id, r.query));
-  get("/api/v1/bookings", (r) => ops.listBookings(r.actor, r.query));
+  get("/api/v1/ports/:id/walk-in-quote", r => ops.walkInQuote(r.actor, r.params.id));
+  get("/api/v1/bookings", async (r) => ({
+    ...await ops.listBookings(r.actor, r.query), serverTime:new Date(ops.now()).toISOString(),
+  }));
   get("/api/v1/bookings/:id", (r) => ops.bookingDetail(r.actor, r.params.id));
   write("/api/v1/bookings", (r) =>
     ops.createBooking(
@@ -280,6 +292,28 @@ export function createApp(
       r.body,
       r.correlationId,
     ),
+  );
+  write("/api/v1/waitlist", (r) =>
+    smart.joinWaitlist(
+      r.actor,
+      r.get("Idempotency-Key"),
+      r.body,
+      r.correlationId,
+    ),
+  );
+  get("/api/v1/waitlist", (r) => smart.listWaitlist(r.actor));
+  write("/api/v1/waitlist/:id/cancel", (r) =>
+    smart.cancelWaitlist(r.actor, r.params.id),
+  );
+  get("/api/v1/notifications", (r) => smart.listNotifications(r.actor, r.query));
+  write("/api/v1/notifications/read-all", (r) =>
+    smart.markAllNotificationsRead(r.actor),
+  );
+  write("/api/v1/notifications/:id/read", (r) =>
+    smart.markNotificationRead(r.actor, r.params.id),
+  );
+  get("/api/v1/operator/analytics/utilization", (r) =>
+    smart.utilizationAnalytics(r.actor),
   );
   write("/api/v1/bookings/:id/cancel", (r) =>
     ops.cancel(
@@ -290,6 +324,10 @@ export function createApp(
       r.correlationId,
     ),
   );
+  get("/api/v1/bookings/:id/extension-quote", (r) =>
+    ops.extendBooking(r.actor,r.params.id));
+  write("/api/v1/bookings/:id/extend", (r) =>
+    ops.extendBooking(r.actor,r.params.id,r.get("Idempotency-Key"),r.body || {},r.correlationId));
   get("/api/v1/bookings/:id/start-quote", (r) =>
     ops.startQuote(r.actor, r.params.id),
   );
@@ -308,6 +346,23 @@ export function createApp(
       r.actor,
       r.params.id,
       r.get("Idempotency-Key"),
+      r.body || {},
+      r.correlationId,
+    ),
+  );
+  write("/api/v1/sessions/:id/report", (r) =>
+    smart.reportSessionIncident(r.actor, r.params.id, r.body || {}),
+  );
+  get("/api/v1/operator/reports", (r) =>
+    smart.listCustomerReports(r.actor, r.query),
+  );
+  write("/api/v1/operator/reports/:id/acknowledge", (r) =>
+    smart.acknowledgeCustomerReport(r.actor, r.params.id),
+  );
+  write("/api/v1/operator/reports/:id/respond", (r) =>
+    smart.respondCustomerReport(
+      r.actor,
+      r.params.id,
       r.body || {},
       r.correlationId,
     ),

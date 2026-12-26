@@ -2,6 +2,7 @@ name: charging-station
 x-common: &common
   INTERNAL_KEY: ${INTERNAL_KEY:?Copy .env.example to .env}
   REGISTRY_URL: http://registry:8082
+
   CHARGER_A_KEY: ${CHARGER_A_KEY:?Missing CHARGER_A_KEY}
   CHARGER_B_KEY: ${CHARGER_B_KEY:?Missing CHARGER_B_KEY}
   PAYMENT_KEY: ${PAYMENT_KEY:?Missing PAYMENT_KEY}
@@ -72,6 +73,7 @@ services:
     environment:
       <<: *common
       PORT: 3002
+      IOT_DEVICES_JSON: ${IOT_DEVICES_JSON:-}
       BASE_URL: http://operations:3002
       DB_HOST: mysql
       DB_PORT: 3306
@@ -114,9 +116,13 @@ services:
     environment:
       <<: *common
       PORT: 3000
+      PAYMENT_SERVICE: http://payment:4003
       PUBLIC_ORIGIN: http://localhost:${WEB_PORT:-3000}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
     ports:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
+    volumes:
+      - station-uploads:/app/uploads/stations
     depends_on:
       identity: { condition: service_healthy }
       operations: { condition: service_healthy }
@@ -130,6 +136,22 @@ services:
           "-e",
           "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
+
+  iot-adapter:
+    profiles: ["iot"]
+    image: node:24-alpine
+    command: node /adapter.mjs
+    restart: unless-stopped
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./iot/adapter.mjs:/adapter.mjs:ro
+      - ./iot/.local:/tls:ro
+  gps-tunnel:
+    profiles: ["gps"]
+    image: cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: tunnel --no-autoupdate --protocol http2 --metrics 0.0.0.0:20241 --url http://gateway:3011
+    restart: unless-stopped
 
   chargers-a:
     build: ./simulators
@@ -153,18 +175,37 @@ services:
       SIM_SPEED: ${SIM_SPEED:-1}
     volumes:
       - charger-b-data:/data
+  stripe-listener:
+    image: stripe/stripe-cli@sha256:06cd14c5758daa6f7b5155b911a8d7b6c0499d069fdad5f3a05a6e4d11779585
+    profiles: ["stripe"]
+    restart: unless-stopped
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY:-}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        case "$$STRIPE_API_KEY" in sk_test_*) ;; *) exit 1 ;; esac
+        stripe listen --events checkout.session.completed,checkout.session.expired --forward-to http://payment:4004/webhooks/stripe 2>&1 | awk '{gsub(/(whsec_|sk_test_)[A-Za-z0-9]+/,"[redacted]"); print; fflush()}'
   payment:
     build: ./simulators
+    command: ["node", "payment/server.js"]
+    ports:
+      - "127.0.0.1:${STRIPE_HOOK_PORT:-4004}:4004"
     environment:
       <<: *common
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_RETURN_ORIGIN: ${STRIPE_RETURN_ORIGIN:-http://localhost:3000}
       SOURCE_ID: payment
       SOURCE_KEY: ${PAYMENT_KEY}
       PORT: 4003
       CALLBACK_URL: http://billing:8081
     volumes:
       - payment-data:/data
+
 volumes:
   mysql-data:
   charger-a-data:
   charger-b-data:
   payment-data:
+  station-uploads:

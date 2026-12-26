@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1500" height="1020" viewBox="0 0 1500 1020"><rect width="100%" height="100%" fill="white"/>
+<rect x="45" y="19" width="1410" height="48" rx="12" fill="none" stroke="none"/>
+<text x="45" y="53.88" text-anchor="start" font-family="Arial" font-size="32" font-weight="700" fill="#15354b">TrạmSạc   /   Kiến trúc dịch vụ</text>
+<rect x="45" y="68" width="1400" height="28" rx="12" fill="none" stroke="none"/>
+<text x="45" y="87.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">Docker Compose   •   11 container đang chạy   •   Mũi tên thể hiện hướng gọi chính, hai đầu thể hiện trao đổi hai chiều.</text>
+<rect x="505" y="116" width="490" height="96" rx="12" fill="#f3f6fa" stroke="#a4b5c5"/>
+<text x="750.0" y="169.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="508" y="123" width="484" height="33" rx="12" fill="none" stroke="none"/>
+<text x="750.0" y="146.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">Ứng dụng web  ·  localhost:3000</text>
+<rect x="508" y="158" width="484" height="48" rx="12" fill="none" stroke="none"/>
+<text x="750.0" y="187.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Khách hàng   /   Quản lý   /   Quản trị viên</text>
+<rect x="1120" y="116" width="335" height="96" rx="12" fill="#f3f6fa" stroke="#a4b5c5"/>
+<text x="1287.5" y="169.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1123" y="123" width="329" height="33" rx="12" fill="none" stroke="none"/>
+<text x="1287.5" y="146.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">Điện thoại</text>
+<rect x="1123" y="158" width="329" height="48" rx="12" fill="none" stroke="none"/>
+<text x="1287.5" y="187.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Quét QR và gửi vị trí GPS</text>
+<rect x="45" y="270" width="335" height="96" rx="12" fill="#f3f6fa" stroke="#a4b5c5"/>
+<text x="212.5" y="323.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="48" y="277" width="329" height="33" rx="12" fill="none" stroke="none"/>
+<text x="212.5" y="300.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">OSRM  ·  bên ngoài</text>
+<rect x="48" y="312" width="329" height="48" rx="12" fill="none" stroke="none"/>
+<text x="212.5" y="341.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Khoảng cách và tuyến đường lái xe</text>
+<rect x="505" y="270" width="490" height="96" rx="12" fill="#e4f6f2" stroke="#40a497"/>
+<text x="750.0" y="323.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="508" y="277" width="484" height="33" rx="12" fill="none" stroke="none"/>
+<text x="750.0" y="300.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">gateway  ·  3000 / 3011</text>
+<rect x="508" y="312" width="484" height="48" rx="12" fill="none" stroke="none"/>
+<text x="750.0" y="331.04" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Giao diện, API, phiên đăng nhập, PDF</text>
+<text x="750.0" y="351.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Cổng 3011 chỉ phục vụ GPS điện thoại</text>
+<rect x="1120" y="270" width="335" height="96" rx="12" fill="#eaf1ff" stroke="#729ada"/>
+<text x="1287.5" y="323.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1123" y="277" width="329" height="33" rx="12" fill="none" stroke="none"/>
+<text x="1287.5" y="300.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">gps-tunnel</text>
+<rect x="1123" y="312" width="329" height="48" rx="12" fill="none" stroke="none"/>
+<text x="1287.5" y="331.04" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Cloudflare Quick Tunnel</text>
+<text x="1287.5" y="351.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Chuyển tiếp đến gateway:3011</text>
+<path d="M750 212 L750 270" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M755.0 260.0 L750 270 L745.0 260.0" stroke="#48708a" fill="#48708a"/>
+<rect x="761.0" y="229" width="110" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="816.0" y="246.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">HTTP / API</text>
+<path d="M1287 212 L1287 270" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1292.0 260.0 L1287 270 L1282.0 260.0" stroke="#48708a" fill="#48708a"/>
+<rect x="1305.0" y="229" width="90" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1350.0" y="246.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">HTTPS</text>
+<path d="M505 318 L380 318" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M390.0 313.0 L380 318 L390.0 323.0" stroke="#48708a" fill="#48708a"/>
+<rect x="392.0" y="286" width="100" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="442.0" y="303.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">Lái xe</text>
+<path d="M1120 318 L995 318" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1005.0 313.0 L995 318 L1005.0 323.0" stroke="#48708a" fill="#48708a"/>
+<rect x="1012.0" y="286" width="90" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1057.0" y="303.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">GPS</text>
+<rect x="45" y="444" width="315" height="96" rx="12" fill="#e4f6f2" stroke="#40a497"/>
+<text x="202.5" y="497.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="48" y="451" width="309" height="33" rx="12" fill="none" stroke="none"/>
+<text x="202.5" y="474.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">identity  ·  3001</text>
+<rect x="48" y="486" width="309" height="48" rx="12" fill="none" stroke="none"/>
+<text x="202.5" y="505.04" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Tài khoản, vai trò</text>
+<text x="202.5" y="525.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">và xác thực phiên</text>
+<rect x="505" y="444" width="490" height="96" rx="12" fill="#e4f6f2" stroke="#40a497"/>
+<text x="750.0" y="497.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="508" y="451" width="484" height="33" rx="12" fill="none" stroke="none"/>
+<text x="750.0" y="474.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">operations  ·  3002</text>
+<rect x="508" y="486" width="484" height="48" rx="12" fill="none" stroke="none"/>
+<text x="750.0" y="505.04" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Trạm, trụ, cổng, đặt chỗ, RFID, phiên sạc</text>
+<text x="750.0" y="525.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Giá, telemetry, bảo trì và thông báo</text>
+<rect x="1150" y="444" width="305" height="96" rx="12" fill="#e4f6f2" stroke="#40a497"/>
+<text x="1302.5" y="497.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1153" y="451" width="299" height="33" rx="12" fill="none" stroke="none"/>
+<text x="1302.5" y="474.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">billing  ·  8081</text>
+<rect x="1153" y="486" width="299" height="48" rx="12" fill="none" stroke="none"/>
+<text x="1302.5" y="505.04" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Lập hóa đơn, đối soát</text>
+<text x="1302.5" y="525.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">và trạng thái thanh toán</text>
+<path d="M505 355 L360 444" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M375.0 429.0 L360 444 L365.0 439.0" stroke="#48708a" fill="#48708a"/>
+<path d="M750 366 L750 444" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M755.0 434.0 L750 444 L745.0 434.0" stroke="#48708a" fill="#48708a"/>
+<path d="M995 355 L1150 444" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1145.0 439.0 L1150 444 L1135.0 429.0" stroke="#48708a" fill="#48708a"/>
+<rect x="759.0" y="391" width="118" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="818.0" y="408.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">API nghiệp vụ</text>
+<path d="M995 493 L1150 493" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1140.0 498.0 L1150 493 L1140.0 488.0" stroke="#48708a" fill="#48708a"/>
+<rect x="1007.0" y="457" width="130" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1072.0" y="474.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">Chốt phiên</text>
+<rect x="1002.0" y="503" width="140" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1072.0" y="520.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">Outbox → HTTP</text>
+<rect x="45" y="631" width="315" height="96" rx="12" fill="#eaf1ff" stroke="#729ada"/>
+<text x="202.5" y="684.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="48" y="638" width="309" height="33" rx="12" fill="none" stroke="none"/>
+<text x="202.5" y="661.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">iot-adapter  ·  8443</text>
+<rect x="48" y="673" width="309" height="48" rx="12" fill="none" stroke="none"/>
+<text x="202.5" y="692.0400000000001" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">HTTPS từ board</text>
+<text x="202.5" y="712.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Chuyển tiếp POST /exchange</text>
+<rect x="505" y="631" width="230" height="96" rx="12" fill="#fff5e4" stroke="#e6a349"/>
+<text x="620.0" y="684.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="508" y="638" width="224" height="33" rx="12" fill="none" stroke="none"/>
+<text x="620.0" y="661.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">chargers-a  ·  4001</text>
+<rect x="508" y="673" width="224" height="48" rx="12" fill="none" stroke="none"/>
+<text x="620.0" y="702.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Nhóm cổng ảo A</text>
+<rect x="765" y="631" width="230" height="96" rx="12" fill="#fff5e4" stroke="#e6a349"/>
+<text x="880.0" y="684.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="768" y="638" width="224" height="33" rx="12" fill="none" stroke="none"/>
+<text x="880.0" y="661.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">chargers-b  ·  4002</text>
+<rect x="768" y="673" width="224" height="48" rx="12" fill="none" stroke="none"/>
+<text x="880.0" y="702.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Nhóm cổng ảo B</text>
+<rect x="1150" y="631" width="305" height="96" rx="12" fill="#fff5e4" stroke="#e6a349"/>
+<text x="1302.5" y="684.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1153" y="638" width="299" height="33" rx="12" fill="none" stroke="none"/>
+<text x="1302.5" y="661.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">payment  ·  4003</text>
+<rect x="1153" y="673" width="299" height="48" rx="12" fill="none" stroke="none"/>
+<text x="1302.5" y="702.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Cổng thanh toán thử</text>
+<path d="M360 631 L505 540" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M490.0 555.0 L505 540 L500.0 545.0" stroke="#48708a" fill="#48708a"/>
+<path d="M375.0 616.0 L360 631 L365.0 626.0" stroke="#48708a" fill="#48708a"/>
+<rect x="266.0" y="570" width="116" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="324.0" y="587.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">JSON / lệnh</text>
+<path d="M620 540 L620 631" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M625.0 621.0 L620 631 L615.0 621.0" stroke="#48708a" fill="#48708a"/>
+<path d="M615.0 550.0 L620 540 L625.0 550.0" stroke="#48708a" fill="#48708a"/>
+<path d="M880 540 L880 631" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M885.0 621.0 L880 631 L875.0 621.0" stroke="#48708a" fill="#48708a"/>
+<path d="M875.0 550.0 L880 540 L885.0 550.0" stroke="#48708a" fill="#48708a"/>
+<path d="M1302 540 L1302 631" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1307.0 621.0 L1302 631 L1297.0 621.0" stroke="#48708a" fill="#48708a"/>
+<path d="M1297.0 550.0 L1302 540 L1307.0 550.0" stroke="#48708a" fill="#48708a"/>
+<rect x="674.0" y="572" width="152" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="750.0" y="589.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">Lệnh và sự kiện</text>
+<rect x="1317.0" y="572" width="128" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1381.0" y="589.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">Gọi và callback</text>
+<rect x="45" y="805" width="315" height="96" rx="12" fill="#f3f6fa" stroke="#a4b5c5"/>
+<text x="202.5" y="858.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="48" y="812" width="309" height="33" rx="12" fill="none" stroke="none"/>
+<text x="202.5" y="835.3" text-anchor="middle" font-family="Arial" font-size="20" font-weight="700" fill="#15354b">ESP32-S3  ·  Wi-Fi LAN</text>
+<rect x="48" y="847" width="309" height="48" rx="12" fill="none" stroke="none"/>
+<text x="202.5" y="866.0400000000001" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">Cổng ESP-DEMO-01</text>
+<text x="202.5" y="886.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="400" fill="#15354b">RFID, LCD, cảm biến và LED</text>
+<path d="M202 805 L202 727" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M197.0 737.0 L202 727 L207.0 737.0" stroke="#48708a" fill="#48708a"/>
+<rect x="234.0" y="753" width="90" height="24" rx="12" fill="#ffffff" stroke="none"/>
+<text x="279.0" y="770.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#325776">HTTPS</text>
+<rect x="418" y="785" width="1037" height="60" rx="12" fill="#eaf1ff" stroke="#729ada"/>
+<text x="936.5" y="820.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">registry  ·  8082     |     Identity, Operations và Billing đăng ký dịch vụ. Gateway và Operations tra cứu địa chỉ.</text>
+<rect x="418" y="861" width="1037" height="60" rx="12" fill="#eaf1ff" stroke="#729ada"/>
+<text x="936.5" y="896.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b">mysql  ·  3306     |     Một máy chủ MySQL, ba schema riêng cho Identity, Operations và Billing.</text>
+<rect x="45" y="948" width="1410" height="45" rx="12" fill="none" stroke="none"/>
+<text x="45" y="976.62" text-anchor="start" font-family="Arial" font-size="18" font-weight="700" fill="#00766b">Thiết bị thật điều khiển LED. Điện năng ước tính dựa trên 7 kW mô phỏng và thời gian bật đầu ra. Chỉ thanh toán thử.</text></svg>

@@ -1,0 +1,174 @@
+/* Touch layouts for the shared dock and workspace. */
+@media (max-width: 980px) {
+  .top-dock:has(.tabs.many) .tabs.many {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    padding-top: 6px;
+    border-radius: 0;
+  }
+  .top-dock:has(.tabs.many) .tabs.many button {
+    flex-direction: column;
+    gap: 2px;
+    padding: 4px 0;
+    min-height: 58px;
+    font-size: clamp(11px, 3.2vw, 14px);
+    line-height: 1.35;
+  }
+  .tabs.many .dock-marker { border-radius: 17px }
+  .tabs.many .dock-short { letter-spacing: -.02em }
+}
+@media (max-width: 760px), (max-width: 980px) and (max-height: 500px) {
+  .topbar { padding: 8px }
+  .topbar .top-dock, .topbar .top-dock:has(.tabs.many) {
+    padding: 8px 10px;
+    gap: 6px 8px;
+    border-radius: 24px;
+  }
+  .top-dock #theme-toggle, .top-dock .notif-bell, .password-toggle {
+    min-width: 44px !important;
+    width: 44px;
+    height: 44px;
+    padding: 0 !important;
+  }
+  .password-toggle { right: 2px }
+  .top-dock #logout { min-height: 44px !important; padding: 6px 10px !important }
+  .top-dock .account { gap: 6px; padding-block: 2px }
+  .account-avatar { flex: none }
+  .workspace-content { padding: 8px 12px 30px }
+  .page-heading.illustrated-heading {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: 12px;
+    padding: 18px 14px !important;
+    min-height: 0;
+    margin-bottom: 16px;
+  }
+  .illustrated-heading h1 { font-size: clamp(19px, 5.4vw, 23px); gap: 7px }
+  .illustrated-heading .button { grid-column: 1 / -1; margin: 0; justify-self: start }
+  .pager-btn { min-width: 44px; height: 44px; padding-inline: 9px }
+  .pager-controls { gap: 4px }
+  .map-toolbar .actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .map-toolbar .actions .button { min-width: 0; padding: 6px 2px; font-size: 13px; min-height: 44px }
+  .map-toolbar-title { font-size: 14px }
+  .is-fullscreen .map-toolbar-title { display: none }
+  .notif-drawer { left: 12px !important; right: 12px !important; width: auto !important; max-height: min(74dvh, calc(100dvh - 100px)) }
+  .notif-toast-stack { top: 70px; left: 12px; right: 12px; width: auto }
+  #detail-dialog { width: calc(100% - 16px); max-height: 94dvh; overscroll-behavior: contain }
+  #detail-dialog .dialog-header { padding: 10px 14px; gap: 8px; z-index: 5 }
+  #dialog-title { overflow-wrap: anywhere; max-height: 18dvh; overflow: auto }
+  #close-dialog { flex: 0 0 44px; background: var(--leaf); color: var(--ink) }
+  #location-input::placeholder { color: var(--muted); opacity: 1 }
+  .sch-24h-btn.is-active { background: var(--leaf); color: var(--forest) }
+  #detail-dialog #dialog-content { padding: 14px }
+  #detail-dialog :is(.p2-form, .p2-record) { padding: 14px }
+  #detail-dialog .p2-actions .button { flex: 1 1 124px; min-height: 44px }
+  .duration-segment .duration-pill { min-height: 44px; font-size: 13px }
+  input:not([type=checkbox],[type=radio]), select, textarea { font-size: 16px !important; min-width: 0 }
+}
+@media (max-width: 380px) {
+  .top-dock .account-avatar { display: none }
+  .duration-segment { grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: 22px }
+  .map-toolbar .actions .button { font-size: 12px }
+  .top-dock #account-name { font-size: 13px }
+  .pager-controls { justify-content: center }
+}
+
+@media (max-width: 760px), (max-width: 980px) and (max-height: 500px) {
+  /* A horizontal flex basis becomes a large empty height in the phone layout. */
+  .search-bottom-location { display: grid; grid-template-columns: minmax(0, 1fr) }
+  .search-bottom-location .location-search-wrap { width: 100% }
+  .search-bottom-location .search-actions { display: grid; grid-template-columns: 1fr }
+  .search-neon-fields { padding: 16px }
+  .search-neon-layout .search-neon-visual { display: none }
+  .search-neon-fields .form-grid { grid-template-columns: minmax(0, 1fr) }
+  .search-neon-fields .form-grid > label { min-width: 0 }
+  .search-neon-fields .form-grid select { padding-inline: 8px 24px }
+  .location-active-pill { padding-inline: 8px; font-size: 12px }
+  #location-label { white-space: normal; overflow-wrap: anywhere }
+  .custom-date-popover {
+    inset: 0 !important;
+    margin: auto;
+    width: min(358px, calc(100vw - 16px));
+    height: fit-content;
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 10px;
+  }
+  .cdp-grid { gap: 2px }
+  .cdp-day { height: 42px }
+  .cdp-nav, .sch-day-pill { width: 44px; height: 44px }
+  .sch-time-opt, .sch-time-btn, .sch-24h-btn, .st-preset-chip, .cfg-filter-pill { min-height: 44px }
+  .sch-clock-group { gap: 4px; max-width: 100% }
+  .sch-time-btn { padding-inline: 6px }
+  .cdp-foot-btn { min-height: 44px }
+  .sch-time-pop { inset: 0 !important; margin: auto; height: fit-content; max-height: 85dvh; overflow: auto }
+  dialog.booking-picker { padding: 12px; max-height: 95dvh }
+  .booking-picker .picker-section { padding: 10px }
+  .booking-picker footer {
+    position: sticky;
+    bottom: -12px;
+    padding: 10px 0;
+    background: var(--surface);
+    border-top: 1px solid var(--line);
+    margin-top: 8px;
+  }
+  .picker-preview-bar { flex-wrap: wrap; gap: 4px }
+  .booking-picker [data-value] { font-size: 14px }
+  .booking-picker small { font-size: 11px }
+}
+@media (max-width: 379px) {
+  .booking-picker .picker-header-icon { display: none }
+  .booking-picker .picker-header { margin-bottom: 10px }
+  .booking-picker .picker-section { padding: 8px }
+}
+
+@media (min-width: 780px) and (max-width: 980px) {
+  .top-dock:has(.tabs.many) .tabs.many { grid-template-columns: repeat(8, minmax(0, 1fr)) }
+}
+@media (min-width: 620px) and (max-width: 980px) and (max-height: 500px) {
+  .search-neon-fields .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .search-neon-fields .form-grid > label { grid-column: auto !important }
+  .search-bottom-location .search-actions { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .top-dock:has(.tabs.many) .tabs.many button { font-size: 13px }
+  .custom-date-popover { width: 400px; padding-block: 6px }
+  .cdp-head { margin-bottom: 0 }
+  .cdp-day { height: 40px }
+  .cdp-foot { margin-top: 4px; padding-top: 4px }
+  dialog.booking-picker[open] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: min(760px, 96vw);
+    gap: 8px;
+  }
+  .booking-picker .picker-header { grid-column: 1 / -1; margin: 0 }
+  .booking-picker .picker-section { margin: 0 }
+  .booking-picker .picker-times { max-height: 126px }
+  .booking-picker footer { margin: 0; padding: 0; position: static; border: none }
+}
+
+.esp-board {padding:clamp(14px,2vw,28px);border:1px solid var(--line);background:var(--surface);border-radius:22px;overflow-wrap:anywhere;margin-bottom:16px}
+.esp-board h2,.esp-board h3 {margin:0 0 12px}
+.esp-grid,.esp-sensors {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:20px 0}
+.esp-sensors {grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr))}
+.esp-grid section,.esp-sensor {padding:16px;border:1px solid var(--line);border-radius:16px;background:rgba(0,178,150,.06)}
+.esp-sensor {display:grid;gap:8px}
+.esp-on,.esp-value {color:var(--primary)}
+.esp-off,.esp-sensor.alarm {background:#ffe4df;color:#96231b;padding:12px;border-radius:12px}
+.esp-value {font-size:1.6rem}
+@media(max-width:680px){.esp-grid{grid-template-columns:1fr}.esp-board .card-top{flex-wrap:wrap}}
+
+@media(max-width:980px){
+  .tabs.many .dock-marker{display:none}
+  .top-dock .tabs.many button.active{background:var(--forest,#007c70);color:white;border-radius:17px}
+}
+
+.card-wait{text-align:center;padding:24px 18px;border:1px solid var(--line);border-radius:20px;background:rgba(0,178,150,.06);display:flex;flex-direction:column;align-items:center;gap:10px}
+.card-wait h3,.card-wait p{margin:0}
+.card-countdown{display:block;font-size:2.25rem;font-variant-numeric:tabular-nums;margin:4px auto;background:#00695f;color:white;border-radius:24px;width:fit-content;padding:8px 24px}
+.card-wait-actions{margin-top:8px;display:flex;justify-content:center;width:100%}
+.card-wait-cancel{min-height:42px;padding:0 22px}
+.stripe-checkout{display:grid;justify-items:center;text-align:center;gap:10px;margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:18px;background:rgba(0,155,132,.06)}
+.stripe-checkout :is(h3,p){margin:0;overflow-wrap:anywhere}

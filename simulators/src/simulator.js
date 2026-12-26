@@ -11,10 +11,12 @@ import { energyWh as sourceA } from "../chargers/source-a.js";
 import { energyWh as sourceB } from "../chargers/source-b.js";
 import { paymentProof } from "../payment/provider.js";
 
-// The two existing profiles model a 3.6 kW vehicle. Older commands
-// and persisted sessions may predate the port rating snapshot.
-function powerW(session) {
-  return Math.min(3600, Number(session.ratedPowerW ?? 3600));
+// The two existing profiles model a 3.6 kW vehicle with support for legacy session settings.
+function powerW(session, config = null) {
+  const override = Number(session.powerOverrideW || config?.powerOverrideW || 0);
+  const rated = Number(session.ratedPowerW ?? 3600);
+  if (override > 0) return Math.min(rated * 2, Math.max(100, Math.round(override)));
+  return Math.min(3600, rated);
 }
 
 function same(a, b) {
@@ -40,6 +42,23 @@ export class Simulator {
     this.state = existsSync(file)
       ? JSON.parse(readFileSync(file, "utf8"))
       : { commands: {}, sessions: {}, charges: {}, events: [] };
+    if (!this.state.batteryConfig) {
+      this.state.batteryConfig = {
+        initialSocPct: 25,
+        targetSocPct: 100,
+        batteryCapacityWh: 60000,
+        powerOverrideW: 0,
+      };
+    }
+  }
+
+  computeSoc(session, energyWh) {
+    const cfg = this.state.batteryConfig || {};
+    const initial = Number(session.initialSocPct ?? cfg.initialSocPct ?? 25);
+    const cap = Math.max(1000, Number(session.batteryCapacityWh ?? cfg.batteryCapacityWh ?? 60000));
+    const addedPct = (Number(energyWh || 0) / cap) * 100;
+    const manualOffset = Number(session.socOffsetPct || 0);
+    return Math.max(0, Math.min(100, Math.round(initial + addedPct + manualOffset)));
   }
 
   save() {
@@ -69,22 +88,24 @@ export class Simulator {
       Math.min(this.now(), Date.parse(session.stopAt)) -
         Date.parse(session.startedAt),
     );
-    const speed = (this.speed * powerW(session)) / 3600;
+    const speed = ((session.speed ?? this.speed) * powerW(session, this.state.batteryConfig)) / 3600;
     return this.source === "charger-a"
       ? sourceA(elapsed, speed)
       : sourceB(elapsed, speed);
   }
 
-  finish(session, commandId) {
+  finish(session, commandId, signalReason = "VEHICLE_FULL") {
     if (!session.stopped) {
       session.stopped = true;
       session.stoppedAt = new Date(
         Math.min(this.now(), Date.parse(session.stopAt)),
       ).toISOString();
       session.energyWh = this.measure(session);
+      const socPct = this.computeSoc(session, session.energyWh);
       this.event(session, "METER", {
         energyWh: session.energyWh,
         powerW: "0",
+        socPct,
         final: true,
         occurredAt: session.stoppedAt,
       });
@@ -103,7 +124,7 @@ export class Simulator {
       });
     } else {
       this.event(session, "SESSION_SIGNAL", {
-        reason: "VEHICLE_FULL",
+        reason: signalReason,
         occurredAt: session.stoppedAt,
       });
     }
@@ -125,7 +146,7 @@ export class Simulator {
       if (typeof input[key] !== "string" || !input[key])
         throw Object.assign(new Error("VALIDATION_ERROR"), { status: 400 });
     }
-    if (!["START", "STOP"].includes(input.kind))
+    if (!["START", "STOP", "EXTEND"].includes(input.kind))
       throw Object.assign(new Error("VALIDATION_ERROR"), { status: 400 });
     let session = this.state.sessions[input.sessionId];
     const receipt = { commandId: id, status: "ACCEPTED" };
@@ -174,7 +195,15 @@ export class Simulator {
         session.deviceId !== input.deviceId
       )
         conflict("SESSION_NOT_FOUND");
-      this.finish(session, id);
+      if (input.kind === "EXTEND") {
+        const end = Date.parse(input.stopAt);
+        if (!Number.isFinite(end) || end > Date.parse(session.acceptedAt) + 7800000)
+          conflict("INVALID_DEADLINE");
+        // A delayed or repeated extension must never restart a stopped session.
+        if (!session.stopped && this.now() < Date.parse(session.stopAt) && end > Date.parse(session.stopAt))
+          session.stopAt = input.stopAt;
+        receipt.stopAt = session.stopAt;
+      } else this.finish(session, id);
     }
     this.state.commands[id] = { command: input, receipt };
     this.save();
@@ -189,11 +218,23 @@ export class Simulator {
           this.finish(session, undefined);
         else {
           session.energyWh = this.measure(session);
+          const socPct = this.computeSoc(session, session.energyWh);
           this.event(session, "METER", {
             energyWh: session.energyWh,
-            powerW: String(powerW(session)),
+            powerW: String(powerW(session, this.state.batteryConfig)),
+            socPct,
             final: false,
           });
+          if (
+            socPct >=
+            Number(
+              session.targetSocPct ??
+                this.state.batteryConfig?.targetSocPct ??
+                100,
+            )
+          ) {
+            this.finish(session, undefined, "VEHICLE_FULL");
+          }
         }
       }
       if (

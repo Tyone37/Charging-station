@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1640" height="1190" viewBox="0 0 1640 1190"><rect width="100%" height="100%" fill="white"/>
+<rect x="40" y="18" width="1550" height="50" rx="12" fill="none" stroke="none"/>
+<text x="40" y="51.84" text-anchor="start" font-family="Arial" font-size="26" font-weight="700" fill="#15354b">TrạmSạc   /   Xác nhận RFID, sạc và thanh toán thử</text>
+<rect x="22" y="80" width="216" height="58" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="130.0" y="104.03999999999999" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">Khách hàng</text>
+<text x="130.0" y="124.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">«actor»</text>
+<path d="M130 138 L130 1150" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="292" y="80" width="216" height="58" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="400.0" y="104.03999999999999" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">Web + gateway</text>
+<text x="400.0" y="124.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">«boundary»</text>
+<path d="M400 138 L400 1150" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="572" y="80" width="216" height="58" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="680.0" y="104.03999999999999" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">operations</text>
+<text x="680.0" y="124.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">«control»</text>
+<path d="M680 138 L680 1150" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="847" y="80" width="216" height="58" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="955.0" y="104.03999999999999" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">iot-adapter</text>
+<text x="955.0" y="124.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">«boundary»</text>
+<path d="M955 138 L955 1150" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="1122" y="80" width="216" height="58" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="1230.0" y="104.03999999999999" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">ESP32-S3</text>
+<text x="1230.0" y="124.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">«device»</text>
+<path d="M1230 138 L1230 1150" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="1392" y="80" width="216" height="58" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="1500.0" y="104.03999999999999" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">billing + payment</text>
+<text x="1500.0" y="124.84" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">«control»</text>
+<path d="M1500 138 L1500 1150" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="26" y="156" width="1588" height="34" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="820.0" y="178.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">01    Xác nhận tại trụ  •  Sạc ngay hoặc bắt đầu lịch đã đặt</text>
+<path d="M130 229 L400 229" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M390.0 234.0 L400 229 L390.0 224.0" stroke="#b85450" fill="#b85450"/>
+<rect x="174.0" y="203" width="182" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="265.0" y="219.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">1. Xác nhận đơn giá</text>
+<path d="M400 274 L680 274" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M670.0 279.0 L680 274 L670.0 269.0" stroke="#b85450" fill="#b85450"/>
+<rect x="437.0" y="248" width="206" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="540.0" y="264.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">2. Yêu cầu bắt đầu sạc</text>
+<path d="M680 319 L400 319" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M410.0 314.0 L400 319 L410.0 324.0" stroke="#b85450" fill="none"/>
+<rect x="409.0" y="293" width="262" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="540.0" y="309.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">3. Giữ cổng, chờ RFID 30 giây</text>
+<path d="M1230 364 L955 364" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M965.0 359.0 L955 364 L965.0 369.0" stroke="#b85450" fill="#b85450"/>
+<rect x="989.5" y="338" width="206" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1092.5" y="354.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">4. Hỏi trạng thái cổng</text>
+<path d="M955 409 L680 409" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M690.0 404.0 L680 409 L690.0 414.0" stroke="#b85450" fill="#b85450"/>
+<rect x="714.5" y="383" width="206" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="817.5" y="399.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">5. Chuyển tiếp yêu cầu</text>
+<path d="M680 454 L1230 454" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M1220.0 459.0 L1230 454 L1220.0 449.0" stroke="#b85450" fill="none"/>
+<rect x="744.0" y="428" width="422" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="955.0" y="444.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">6. Trả thời gian chờ qua adapter để LCD đếm ngược</text>
+<path d="M130 499 L1230 499" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1220.0 504.0 L1230 499 L1220.0 494.0" stroke="#b85450" fill="#b85450"/>
+<rect x="565.0" y="473" width="230" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="680.0" y="489.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">7. Quét thẻ tại đúng cổng</text>
+<path d="M1230 544 L680 544" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M690.0 539.0 L680 544 L690.0 549.0" stroke="#b85450" fill="#b85450"/>
+<rect x="720.0" y="518" width="470" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="955.0" y="534.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">8. RFID_SCAN qua adapter • Kiểm tra chủ thẻ và thời hạn</text>
+<rect x="26" y="564" width="1588" height="34" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="820.0" y="586.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">[Sai thẻ]  Từ chối, giữ hạn cũ.    [Hết hạn]  Nhả cổng, hủy Sạc ngay hoặc giữ lịch đặt trước. Không phát sinh phí.</text>
+<path d="M680 637 L1230 637" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M1220.0 642.0 L1230 637 L1220.0 632.0" stroke="#b85450" fill="none"/>
+<rect x="732.0" y="611" width="446" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="955.0" y="627.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">9. [Đúng thẻ] Trả START, giá và hạn dừng qua adapter</text>
+<path d="M1230 682 L680 682" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M690.0 677.0 L680 682 L690.0 687.0" stroke="#b85450" fill="#b85450"/>
+<rect x="776.0" y="656" width="358" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="955.0" y="672.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">10. Bật LED và xác nhận START qua adapter</text>
+<rect x="26" y="704" width="1588" height="34" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="820.0" y="726.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">02    Đang sạc  •  LCD cập nhật mỗi giây, web lấy dữ liệu khoảng 3 giây một lần</text>
+<path d="M1230 777 L680 777" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M690.0 772.0 L680 777 L690.0 782.0" stroke="#b85450" fill="#b85450"/>
+<rect x="692.0" y="751" width="526" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="955.0" y="767.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">11. Telemetry JSON qua adapter • Thời gian bật LED và cảm biến</text>
+<path d="M400 822 L680 822" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M670.0 827.0 L680 822 L670.0 817.0" stroke="#b85450" fill="#b85450"/>
+<rect x="429.0" y="796" width="222" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="540.0" y="812.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">12. Đọc trạng thái phiên</text>
+<path d="M680 867 L400 867" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M410.0 862.0 L400 867 L410.0 872.0" stroke="#b85450" fill="none"/>
+<rect x="437.0" y="841" width="206" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="540.0" y="857.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">13. Wh và phí ước tính</text>
+<rect x="26" y="886" width="1588" height="34" rx="12" fill="#fff2b6" stroke="#b85450"/>
+<text x="820.0" y="908.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#111111">03    Kết thúc  •  Dừng từ app, quét thẻ chủ phiên, tín hiệu đầy hoặc hết giờ</text>
+<path d="M680 958 L1230 958" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M1220.0 963.0 L1230 958 L1220.0 953.0" stroke="#b85450" fill="none"/>
+<rect x="780.0" y="932" width="350" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="955.0" y="948.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">14. Lệnh STOP trong phản hồi qua adapter</text>
+<path d="M1230 1003 L680 1003" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M690.0 998.0 L680 1003 L690.0 1008.0" stroke="#b85450" fill="#b85450"/>
+<rect x="708.0" y="977" width="494" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="955.0" y="993.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">15. Xác nhận tắt đầu ra và gửi thời lượng cuối qua adapter</text>
+<path d="M680 1048 L1500 1048" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1490.0 1053.0 L1500 1048 L1490.0 1043.0" stroke="#b85450" fill="#b85450"/>
+<rect x="831.0" y="1022" width="518" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1090.0" y="1038.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">16. SessionFinalized.v1 qua outbox HTTP → Billing lập hóa đơn</text>
+<path d="M400 1093 L1500 1093" stroke="#b85450" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1490.0 1098.0 L1500 1093 L1490.0 1088.0" stroke="#b85450" fill="#b85450"/>
+<rect x="767.0" y="1067" width="366" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="950.0" y="1083.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">17. Gửi yêu cầu thanh toán thử qua Billing</text>
+<path d="M1500 1138 L400 1138" stroke="#b85450" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M410.0 1133.0 L400 1138 L410.0 1143.0" stroke="#b85450" fill="none"/>
+<rect x="703.0" y="1112" width="494" height="22" rx="12" fill="#ffffff" stroke="none"/>
+<text x="950.0" y="1128.1" text-anchor="middle" font-family="Arial" font-size="15" font-weight="400" fill="#111111">18. Billing trả trạng thái sau khi nhận kết quả từ Payment</text></svg>

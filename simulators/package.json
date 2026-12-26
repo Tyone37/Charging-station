@@ -9,5 +9,8 @@
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test"
+  },
+  "dependencies": {
+    "stripe": "23.4.0"
   }
 }

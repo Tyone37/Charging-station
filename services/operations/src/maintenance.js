@@ -140,6 +140,27 @@ export const MaintenanceMethods = {
         body,
         async () => {
           cas(body.expectedVersion, t.version);
+          if (["MAINTENANCE", "DEACTIVATE"].includes(body.change.kind)) {
+            const existingOpen = await one(
+              c,
+              "SELECT job_id,target_type,target_id,mode,state FROM maintenance_job WHERE station_id=? AND state<>'RESTORED' AND ((target_type=? AND target_id=?) OR (target_type='STATION' AND target_id=?) OR (?='PORT' AND target_type='PILLAR' AND target_id=?)) LIMIT 1",
+              [
+                t.stationId,
+                t.type,
+                t.id,
+                t.stationId,
+                t.type,
+                t.type === "PORT" ? t.row.pillar_id : "",
+              ],
+            );
+            if (existingOpen) {
+              fail(
+                409,
+                "MAINTENANCE_ACTIVE",
+                "Thiết bị hoặc cấp trên đang ở trạng thái bảo trì/ngừng phục vụ. Hãy phục vụ lại trước khi tạo trạng thái mới để tránh khóa chồng.",
+              );
+            }
+          }
           const impact = await this.impact(c, t, body.change),
             previewId = randomUUID(),
             expiresAt = iso(this.ops.now() + 300000),
@@ -192,14 +213,29 @@ export const MaintenanceMethods = {
     });
   },
   async cancelBooking(c, b, reason) {
+    const id = b.bookingId || b.booking_id;
     await rows(
       c,
       "UPDATE booking SET status='CANCELLED',cancellation_reason=?,version=version+1 WHERE booking_id=?",
-      [reason, b.bookingId || b.booking_id],
+      [reason, id],
     );
-    await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [
-      b.bookingId || b.booking_id,
-    ]);
+    await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [id]);
+    if (this.ops.smart) {
+      const row = b.customer_id
+        ? b
+        : await one(c, "SELECT * FROM booking WHERE booking_id=?", [id]);
+      if (row) {
+        await this.ops.smart.notify(c, {
+          accountId: row.customer_id,
+          kind: "BOOKING_CANCELLED_BY_OPERATOR",
+          severity: "WARNING",
+          title: `Lượt đặt ${row.booking_code} đã bị hủy bởi trạm`,
+          message: `Lý do: ${reason}. Vui lòng chọn cổng hoặc trạm sạc khác gần nhất.`,
+          bookingId: row.booking_id,
+          stationId: row.station_id,
+        });
+      }
+    }
   },
   async commit(actor, key, body, correlation) {
     fields(body, [
@@ -281,6 +317,25 @@ export const MaintenanceMethods = {
           let maintenanceJob;
           const incidentIds = [];
           if (maintenance) {
+            const existingOpen = await one(
+              c,
+              "SELECT job_id FROM maintenance_job WHERE station_id=? AND state<>'RESTORED' AND ((target_type=? AND target_id=?) OR (target_type='STATION' AND target_id=?) OR (?='PORT' AND target_type='PILLAR' AND target_id=?)) LIMIT 1",
+              [
+                t.stationId,
+                t.type,
+                t.id,
+                t.stationId,
+                t.type,
+                t.type === "PORT" ? t.row.pillar_id : "",
+              ],
+            );
+            if (existingOpen) {
+              fail(
+                409,
+                "MAINTENANCE_ACTIVE",
+                "Thiết bị hoặc cấp trên đang ở trạng thái bảo trì/ngừng phục vụ. Hãy phục vụ lại trước khi tạo trạng thái mới.",
+              );
+            }
             const id = randomUUID(),
               state = impact.sessions.length
                 ? "DRAINING"
@@ -362,6 +417,36 @@ export const MaintenanceMethods = {
                 : null,
             ),
             changeId = randomUUID();
+          if (maintenance && this.ops.smart?.pushLcdNotice) {
+            try {
+              const isMaint = change.kind === "MAINTENANCE";
+              const notice = {
+                line1: isMaint ? "Tru dang bao tri" : "Tru da vo hieu",
+                line2: isMaint ? "Vui long doi tru" : "Lien he quan ly",
+                tone: "ALERT",
+                durationMs: 20000,
+              };
+              if (t.type === "STATION") {
+                const demoPorts = await rows(
+                  c,
+                  "SELECT port_id FROM port WHERE station_id=? AND source_id='esp-demo'",
+                  [t.id],
+                );
+                for (const dp of demoPorts) {
+                  await this.ops.smart.pushLcdNotice(c, {
+                    portId: dp.port_id,
+                    ...notice,
+                  });
+                }
+              } else {
+                await this.ops.smart.pushLcdNotice(c, {
+                  pillarId: t.type === "PILLAR" ? t.id : null,
+                  portId: t.type === "PORT" ? t.id : null,
+                  ...notice,
+                });
+              }
+            } catch {}
+          }
           await this.ops.audit(
             c,
             actor.id,
@@ -459,10 +544,22 @@ export const MaintenanceMethods = {
           const now = sqlTime(this.ops.now());
           await rows(
             c,
-            "UPDATE maintenance_job SET state='RESTORED',version=version+1,restored_at=? WHERE job_id=?",
-            [now, id],
+            "UPDATE maintenance_job SET state='RESTORED',version=version+1,restored_at=? WHERE job_id=? OR (target_type=? AND target_id=? AND state IN ('ACTIVE','OUT_OF_SERVICE'))",
+            [now, id, job.target_type, job.target_id],
           );
           await this.bump(c, t, "AVAILABLE");
+          try {
+            if (this.ops.smart?.pushLcdNotice && ["PILLAR", "PORT"].includes(t.type)) {
+              await this.ops.smart.pushLcdNotice(c, {
+                pillarId: t.type === "PILLAR" ? t.id : null,
+                portId: t.type === "PORT" ? t.id : null,
+                line1: "Tru da san sang",
+                line2: "Moi ban quet the",
+                tone: "INFO",
+                durationMs: 8000,
+              });
+            }
+          } catch {}
           await this.ops.audit(
             c,
             actor.id,

@@ -27,21 +27,38 @@ function metadata(b) {
   )
     fail(400, "VALIDATION_ERROR");
 }
+function safeImageUrl(value) {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || value.length > 500)
+    fail(400, "VALIDATION_ERROR", "Đường dẫn ảnh không hợp lệ.");
+  if (
+    !/^(?:\.\/assets\/stations\/[A-Za-z0-9_.-]+|\/uploads\/stations\/[A-Za-z0-9_.-]+)$/.test(
+      value,
+    )
+  )
+    fail(400, "VALIDATION_ERROR", "Đường dẫn ảnh không hợp lệ.");
+  return value;
+}
 export const CatalogMethods = {
   async createStation(actor, key, body, correlation) {
     if (actor.role !== "MANAGER" || !actor.stationCreate)
       fail(403, "ACCESS_DENIED");
-    fields(body, [
-      "code",
-      "name",
-      "address",
-      "latitude",
-      "longitude",
-      "openingWindows",
-      "initialTariff",
-      "reason",
-    ]);
+    fields(
+      body,
+      [
+        "code",
+        "name",
+        "address",
+        "latitude",
+        "longitude",
+        "openingWindows",
+        "initialTariff",
+        "reason",
+      ],
+      ["imageUrl"],
+    );
     metadata(body);
+    const imageUrl = safeImageUrl(body.imageUrl);
     text(body.reason);
     const ccode = code(body.code),
       ws = windows(body.openingWindows);
@@ -65,7 +82,7 @@ export const CatalogMethods = {
           try {
             await rows(
               c,
-              "INSERT INTO station(station_id,code,name,address,latitude,longitude,service_status,config_version,created_at) VALUES(?,?,?,?,?,?,'OUT_OF_SERVICE',1,?)",
+              "INSERT INTO station(station_id,code,name,address,latitude,longitude,image_url,service_status,config_version,created_at) VALUES(?,?,?,?,?,?,?,'OUT_OF_SERVICE',1,?)",
               [
                 id,
                 ccode,
@@ -73,6 +90,7 @@ export const CatalogMethods = {
                 text(body.address, 400),
                 body.latitude,
                 body.longitude,
+                imageUrl,
                 at,
               ],
             );
@@ -234,8 +252,12 @@ export const CatalogMethods = {
             "reason",
           ]
         : ["expectedVersion", "label", "reason"],
+      type === "STATION" ? ["imageUrl"] : [],
     );
     text(body.reason);
+    const hasImageUrl =
+      type === "STATION" && Object.prototype.hasOwnProperty.call(body, "imageUrl");
+    const imageUrl = hasImageUrl ? safeImageUrl(body.imageUrl) : undefined;
     if (type === "STATION") metadata(body);
     else text(body.label);
     return transaction(this.pool, async (c) => {
@@ -252,14 +274,25 @@ export const CatalogMethods = {
           if (type === "STATION")
             await rows(
               c,
-              "UPDATE station SET name=?,address=?,latitude=?,longitude=? WHERE station_id=?",
-              [
-                text(body.name),
-                text(body.address, 400),
-                body.latitude,
-                body.longitude,
-                id,
-              ],
+              hasImageUrl
+                ? "UPDATE station SET name=?,address=?,latitude=?,longitude=?,image_url=? WHERE station_id=?"
+                : "UPDATE station SET name=?,address=?,latitude=?,longitude=? WHERE station_id=?",
+              hasImageUrl
+                ? [
+                    text(body.name),
+                    text(body.address, 400),
+                    body.latitude,
+                    body.longitude,
+                    imageUrl,
+                    id,
+                  ]
+                : [
+                    text(body.name),
+                    text(body.address, 400),
+                    body.latitude,
+                    body.longitude,
+                    id,
+                  ],
             );
           else
             await rows(c, `UPDATE ${t.table} SET label=? WHERE ${t.pk}=?`, [
@@ -319,7 +352,8 @@ export const CatalogMethods = {
         [p.port_id],
       );
       if (hold || issue) {
-        if (t.type === "PORT" || excludeJob) fail(409, "EVIDENCE_REQUIRED");
+        if (t.type === "PORT") fail(409, "EVIDENCE_REQUIRED");
+        deferredByChildJob++;
         continue;
       }
       const pillar =
@@ -341,12 +375,13 @@ export const CatalogMethods = {
         continue;
       }
       if (signalDisconnected(p.last_signal_at, this.ops.now())) {
-        if (t.type === "PORT" || excludeJob) fail(409, "PORT_OFFLINE");
+        if (t.type === "PORT") fail(409, "PORT_OFFLINE");
         continue;
       }
       usable++;
     }
-    if (!usable && !deferredByChildJob) fail(409, "PORT_OFFLINE");
+    if (!usable && !deferredByChildJob && !excludeJob)
+      fail(409, "PORT_OFFLINE");
     if (t.type === "PORT") {
       const parent = await one(
         c,
