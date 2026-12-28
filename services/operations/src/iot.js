@@ -36,10 +36,18 @@ export function installIoT(app, ops, env, events) {
           await rows(c,"INSERT INTO maintenance_job(job_id,station_id,target_type,target_id,mode,state,reason,version,created_at) VALUES(?,?,'PORT',?,'MAINTENANCE','ACTIVE',?,1,?)",
             [job,port.station_id,port.port_id,label+". Kiểm tra an toàn trước khi phục hồi.",sqlTime(ops.now())]);
         }
+        await rows(c,"INSERT INTO device_incident(job_id,kind,port_id) VALUES(?,?,?)",
+          [job,short?"SHORT_CIRCUIT":"FIRE",port.port_id]);
         await rows(c,"UPDATE iot_telemetry SET fire_open=TRUE,maintenance_id=? WHERE device_id=?",[job,req.params.id]);
         const sessions=lockPillar
-          ? await rows(c,"SELECT s.* FROM charging_session s JOIN port_hold h ON h.session_id=s.session_id JOIN port p2 ON p2.port_id=h.port_id WHERE p2.pillar_id=?",[port.pillar_id])
-          : await rows(c,"SELECT s.* FROM charging_session s JOIN port_hold h ON h.session_id=s.session_id WHERE h.port_id=?",[port.port_id]);
+          ? await rows(c,"SELECT s.* FROM charging_session s JOIN port_hold h ON h.session_id=s.session_id JOIN port p2 ON p2.port_id=h.port_id WHERE p2.pillar_id=? ORDER BY s.session_id FOR UPDATE",[port.pillar_id])
+          : await rows(c,"SELECT s.* FROM charging_session s JOIN port_hold h ON h.session_id=s.session_id WHERE h.port_id=? FOR UPDATE",[port.port_id]);
+        // Trip every charging connector, including the other simulator sources.
+        // START in flight is reconciled by deadlines once start evidence arrives.
+        for(const s of sessions) {
+          if(s.started_at && !s.stopped_at)
+            await ops.queueCommand(c,s,"STOP","DEVICE_FAULT");
+        }
         const managers=await rows(c,"SELECT account_id FROM station_grant WHERE enabled=TRUE AND station_id=?",[port.station_id]);
         const recipients=new Set([...managers.map(m=>m.account_id),...(config.adminAccountIds||[]),...sessions.map(s=>s.customer_id)]);
         for(const accountId of recipients)await ops.smart.notify(c,{

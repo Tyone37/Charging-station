@@ -61,7 +61,11 @@ export async function powerPlans(c,source,now) {
         LEFT JOIN port_hold h ON h.port_id=p.port_id
         LEFT JOIN charging_session s ON s.session_id=h.session_id AND s.stopped_at IS NULL
         AND s.status IN ('START_PENDING','CHARGING','STOP_PENDING','VERIFY_PENDING')
-        WHERE p.source_id='esp-demo' OR h.session_id IS NOT NULL`);
+        WHERE p.source_id='esp-demo' OR (h.session_id IS NOT NULL AND NOT EXISTS (
+          SELECT 1 FROM iot_telemetry t JOIN maintenance_job j ON j.job_id=t.maintenance_id
+          WHERE t.fire_open=TRUE AND j.state IN ('ACTIVE','OUT_OF_SERVICE') AND j.station_id=p.station_id
+          AND ((j.target_type='PILLAR' AND j.target_id=p.pillar_id)
+            OR (j.target_type='PORT' AND j.target_id=p.port_id))))`);
       await rows(c,"INSERT IGNORE INTO power_plan(starts_ms,payload) VALUES(?,?)",[at,JSON.stringify(allocate(ports))]);
       row = await read();
       await rows(c,"DELETE FROM power_plan WHERE starts_ms<?",[start-60000]);
@@ -85,23 +89,38 @@ export async function pillarHistory(pool,stationId,now) {
     JOIN port c ON c.pillar_id=p.pillar_id WHERE p.station_id=? AND c.source_id IN ('charger-a','charger-b')
     ORDER BY p.label,p.pillar_id`,[stationId]);
   const labels = Object.fromEntries(pillars.map(p=>[p.pillar_id,p.label]));
+  // ESP firmware uses the session rating, not a live wattmeter. Keep it out of A/B grants.
+  const esp = await rows(pool,`SELECT p.port_id,p.rated_power_w,s.started_at,s.stopped_at,s.rated_power_w_snapshot
+    FROM port p LEFT JOIN charging_session s ON s.port_id=p.port_id
+      AND s.started_at <= ? AND (s.stopped_at > ? OR
+        (s.stopped_at IS NULL AND s.status IN ('CHARGING','STOP_PENDING','VERIFY_PENDING')))
+    WHERE p.station_id=? AND p.source_id='esp-demo'`,
+    [new Date(now),new Date(end-19*slotMs),stationId]);
+  const devices = new Map(esp.map(p=>[p.port_id,Math.max(7000,Number(p.rated_power_w))]));
+  if (devices.size) labels["esp-demo"]="ESP32 (ước tính)";
   const plans = await rows(pool,"SELECT starts_ms,payload FROM power_plan WHERE starts_ms BETWEEN ? AND ?",
     [end-19*slotMs,end]);
   const byTime = new Map(plans.map(p=>[Number(p.starts_ms),json(p.payload)]));
   const samples = Array.from({length:20},(_,i)=>{
     const at=end-(19-i)*slotMs;
     const plan=byTime.get(at);
-    if (!plan) return {at,values:null};
+    if (!plan && !devices.size) return {at,values:null};
     const values=Object.fromEntries(pillars.map(p=>[p.pillar_id,0]));
-    for (const a of plan.allocations) {
+    for (const a of plan?.allocations ?? []) {
       if (a.stationId===stationId && Object.hasOwn(values,a.pillarId)) values[a.pillarId]+=a.watts;
     }
-    return {at,values};
+    if (devices.size) {
+      const instant=at===end ? now : at;
+      values["esp-demo"]=esp.reduce((total,s)=>total+
+        (s.started_at && +s.started_at<=instant && (!s.stopped_at || instant<+s.stopped_at)
+          ? Number(s.rated_power_w_snapshot) : 0),0);
+    }
+    return {at,values,missingAB:!plan};
   });
   const current=byTime.get(end);
   const summary=current?.summary.find(s=>s.stationId===stationId);
-  const reserved=summary?.reserved ?? 0;
-  const limit=summary?.limit ?? (Object.hasOwn(limits,stationId)?limits[stationId]:defaultPool);
+  const reserved=summary?.reserved ?? [...devices.values()].reduce((a,b)=>a+b,0);
+  const limit=summary?.limit ?? (Object.hasOwn(limits,stationId)?limits[stationId]:defaultPool+reserved);
   const budget=Math.max(0,limit-reserved);
   // Illustration only. It uses the real allocator without creating sessions or commands.
   const demo=[1,2,3,2,1].map(count=>{

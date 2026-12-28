@@ -1,7 +1,7 @@
 import { ui, list, enc, openingFields, openingBody } from "./common.js";
 import { beginChange, quickStatusAction } from "./maintenance.js";
 import { STATION_PHOTOS, stationPhotoUrl } from "../map-view.js?v=status6";
-import { mountOpsMap } from "./ops-map.js?v=6";
+import { mountOpsMap } from "./ops-map.js?v=7";
 import { renderPagination } from "../pagination.js";
 import {
   requestDevicePosition,

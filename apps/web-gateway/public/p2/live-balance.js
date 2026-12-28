@@ -58,21 +58,40 @@ export function liveBalance(u) {
       box("card",heading("Round Robin","Yêu cầu tới Identity trong 60 giây, gồm cả kiểm tra trạng thái."),
         switches,note("Công tắc dừng hoặc khởi động container Docker thật. Phải duy trì ít nhất một Identity hoạt động."),
         message,rr),
-      box("card",heading("Phân bổ công suất","Công suất cấp theo kế hoạch cho từng trụ A/B."),
+      box("card",heading("Phân bổ công suất","Mỗi cột là tổng công suất trạm tại một thời điểm, cách nhau 3 giây."),
         select,power)));
   const legend=(ids,labels,detail)=>box("legend",ids.map((id,i)=>
     box("item",h("i",{style:"--series:"+color(i)}),h("span",{},labels[id]||id),h("strong",{},detail(id)))));
-  function plot(samples,ids,labels,max,format){
+  function plot(samples,ids,labels,max,format,seriesColor=color){
     const top=Math.max(1,max);
-    const bars=samples.map(({at,values})=>{
-      const lines=values ? ids.map(id=>(labels[id]||id)+" · "+format(values[id]||0)) : ["Thiếu dữ liệu"];
+    const bars=samples.map(({at,values,missingAB})=>{
+      const lines=values ? ids.map(id=>(labels[id]||id)+" · "+(missingAB && id!=="esp-demo"?"Thiếu dữ liệu":format(values[id]||0))) : ["Thiếu dữ liệu"];
+      if(format===kw && values && !missingAB)lines.unshift("Tổng trạm · "+kw(sum(values)));
       const title=stamp(at)+"\n"+lines.join("\n");
       return h("div",{class:"lb-bar"+(values?"":" lb-gap"),title,"aria-label":title,role:"img"},
-        values && ids.map((id,i)=>h("span",{style:"--series:"+color(i)+";height:"+((values[id]||0)*100/top)+"%"})));
+        values && ids.map((id,i)=>h("span",{style:"--series:"+seriesColor(i)+";height:"+((values[id]||0)*100/top)+"%"})));
     });
+    const chart=box("bars",bars);
+    if(ids[0]==="esp-demo"){
+      const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      svg.setAttribute("viewBox","0 0 100 100");
+      svg.setAttribute("preserveAspectRatio","none");
+      svg.setAttribute("aria-hidden","true");
+      svg.style.cssText="position:absolute;inset:0;width:100%;height:100%;pointer-events:none";
+      const line=document.createElementNS(svg.namespaceURI,"polyline");
+      line.setAttribute("points",samples.map(({values},i)=>{
+        const y=100-100*(values?.["esp-demo"]||0)/top;
+        return [i,i+1].map(x=>100*x/samples.length+","+y).join(" ");
+      }).join(" "));
+      line.setAttribute("vector-effect","non-scaling-stroke");
+      line.style.cssText="fill:none;stroke:"+seriesColor(0)+";stroke-width:2";
+      svg.append(line);
+      chart.style.position="relative";
+      chart.append(svg);
+    }
     const ticks=["−60 s","−45 s","−30 s","−15 s","Hiện tại"];
     return box("plot",box("axis",h("span",{},format(top)),h("span",{},format(0))),
-      box("area",box("bars",bars),box("ticks",ticks.map(t=>h("span",{},t)))));
+      box("area",chart,box("ticks",ticks.map(t=>h("span",{},t)))));
   }
   async function traffic(){
     const seq=++trafficSeq;
@@ -95,15 +114,32 @@ export function liveBalance(u) {
       power.replaceChildren(note("Đang chờ dữ liệu công suất từ trạm…"));
       return;
     }
-    const {budget,reserved}=latest;
+    const {budget,reserved,limit}=latest;
     const {samples,labels}=latest;
-    const ids=Object.keys(labels);
+    const ids=Object.keys(labels).sort((a,b)=>Number(b==="esp-demo")-Number(a==="esp-demo"));
     const values=samples.at(-1).values;
-    const peak=Math.max(budget,...samples.map(s=>sum(s.values)));
-    power.replaceChildren(box("metric",h("strong",{},kw(sum(values))),"/ "+kw(budget)),
-      plot(samples,ids,labels,peak,kw),legend(ids,labels,id=>kw(values[id]||0)),
-      note((ids.length?(sum(values)?"Đang chia tải giữa các cổng sạc.":"Chưa có công suất cấp cho A/B."):"Trạm chưa có cổng A/B.")+
-        (reserved?" Dành riêng "+kw(reserved)+" cho ESP.":"")));
+    const missing=samples.at(-1).missingAB;
+    const peak=Math.max(limit,...samples.map(s=>sum(s.values)));
+    const hasEsp=ids.includes("esp-demo");
+    const abIds=ids.filter(id=>id!=="esp-demo");
+    const esp=values["esp-demo"]||0;
+    const total=sum(values);
+    const seriesColor=i=>hasEsp && i===0 ? "#e49c31" : color(i-(hasEsp?1:0));
+    const ratio=(watts,cap)=> (watts==null?"—":fmt(watts/1000))+" / "+kw(cap);
+    const group=(label,watts,cap,shade)=>box("group",
+      h("span",{},h("i",{style:"background:"+shade}),label),
+      h("strong",{},ratio(watts,cap)));
+    const sections=[
+      box("total",box("heading",note("Tổng công suất trạm"),h("strong",{},ratio(missing?null:total,limit))),
+        !missing && limit>0 && h("span",{},fmt(Math.round(total*1000/limit)/10)+"%")),
+      box("groups",group("Trụ A/B",missing?null:total-esp,budget,color(0)),
+        hasEsp && group("ESP32 · ước tính",esp,reserved,seriesColor(0))),
+      plot(samples,ids,labels,peak,kw,seriesColor),
+      abIds.length>0 && legend(abIds,labels,id=>missing?"—":kw(values[id]||0)),
+      missing && note("Chưa có dữ liệu A/B để tính tổng trạm."),
+      hasEsp && note("Trạm dành riêng "+kw(reserved)+" cho ESP32. Phần màu cam chỉ tính khi đang sạc, theo công suất định mức.")
+    ];
+    power.replaceChildren(...sections.filter(Boolean));
   }
   async function readPower(){
     if(!select.value)return;

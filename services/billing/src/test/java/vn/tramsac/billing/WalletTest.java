@@ -17,6 +17,7 @@ class WalletTest extends P2TestSupport {
     var body=Map.<String,Object>of("amount",20000);
     String id=(String)wallet.topup(user,scope,body).get("id");
     assertEquals(id,wallet.topup(user,scope,body).get("id"));
+    assertEquals(9980000L,wallet.view(user).get("topupRemaining"));
     assertEquals(0L,wallet.view(user).get("balance"));
     assertEquals(0L,wallet.notifications(user).get("unreadCount"));
     String path="/internal/v1/payment-results", sent=Instant.now().toString();
@@ -24,6 +25,7 @@ class WalletTest extends P2TestSupport {
       "currency","VND","eventId",scope,"paymentRef","stripe-"+scope,"outcome","SUCCEEDED","occurredAt",sent));
     for(int i=0;i<2;i++) evidence.apply("payment",sent,sign(sent,"POST",path,raw),"POST",path,raw);
     assertEquals(20000L,wallet.view(user).get("balance"));
+    assertEquals(9980000L,wallet.view(user).get("topupRemaining"));
     wallet.pay(user,invoice,"593681");
     wallet.pay(user,invoice,"593681");
     assertEquals(19172L,wallet.view(user).get("balance"));

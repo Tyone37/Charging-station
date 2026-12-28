@@ -271,12 +271,26 @@ export class Workers {
     );
     for (const candidate of sessions)
       await transaction(this.pool, async (c) => {
-        const { session: s } = await this.ops.lockSession(
+        const { session: s, port } = await this.ops.lockSession(
           c,
           candidate.session_id,
         );
         if (!isOpen(s.status)) return;
         const now = this.ops.now();
+        // Recover pre-existing alarms and late START confirmations. A planned
+        // DRAINING maintenance job alone must never interrupt charging.
+        if (s.started_at && !s.stopped_at && s.status==="CHARGING" && port) {
+          const alarm=await one(c,`SELECT j.job_id FROM iot_telemetry t
+            JOIN maintenance_job j ON j.job_id=t.maintenance_id
+            WHERE t.fire_open=TRUE AND j.state IN ('ACTIVE','OUT_OF_SERVICE')
+              AND j.station_id=? AND ((j.target_type='PILLAR' AND j.target_id=?)
+                OR (j.target_type='PORT' AND j.target_id=?)) LIMIT 1`,
+            [s.station_id,port.pillar_id,s.port_id]);
+          if(alarm) {
+            await this.ops.queueCommand(c,s,"STOP","DEVICE_FAULT");
+            return;
+          }
+        }
         if(s.pending_reason==="AWAITING_RFID"){
           if(now>=this.ops.rfidDeadline(s))await this.ops.failCardWait(c,s);
           return;

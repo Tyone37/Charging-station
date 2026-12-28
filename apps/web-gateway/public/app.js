@@ -6,18 +6,18 @@ import {
 "use strict";
 import { installBookingPicker } from "./booking-picker.js";
 import { createApiClient, withBusyButton } from "./client.js?v=wallet3";
-import {walletUI,walletAdmin} from "./wallet.js?v=10";
+import {walletUI,walletAdmin} from "./wallet.js?v=11";
 import { sessionControls } from "./session-controls.js";
 import { ui as managementUI } from "./p2/common.js";
 import { accounts } from "./p2/accounts.js";
 import { rfidCards } from "./p2/rfid.js?v=3";
-import { stations as configureStations } from "./p2/stations.js?v=map8";
-import { stationStatusMap } from "./p2/station-map.js?v=10";
-import { maintenance } from "./p2/maintenance.js?v=3";
+import { stations as configureStations } from "./p2/stations.js?v=map9";
+import { stationStatusMap } from "./p2/station-map.js?v=11";
+import { maintenance } from "./p2/maintenance.js?v=5";
 import { collections } from "./p2/collections.js";
 import { audit } from "./p2/audit.js";
 import { reconcileAttempt } from "./p2/reconciliation.js";
-import { analytics } from "./p2/analytics.js?v=10";
+import { analytics } from "./p2/analytics.js?v=13";
 import { ratings, ratingForm, ratingSummary } from "./p2/ratings.js?v=4";
 import { renderStationsMap, focusStationOnMap, stationPhotoUrl, directionsUrl, formatDistance, showNearestRoute, clearDrivingRoute } from "./map-view.js?v=status6";
 import { renderPagination } from "./pagination.js";
@@ -2660,7 +2660,10 @@ async function renderInvoice(target, view, canPay = false, suppliedAttempts, est
         block.append(button(wallet.state==="NOT_ACTIVATED"?"Kích hoạt ví":wallet.state==="CLOSED"?"Kích hoạt lại ví":"Kiểm tra trạng thái ví",()=>goWallet()));
       } else {
         block.append(h("strong",{},"Số dư ví · "+money(wallet.balance)));
-        if(missing>0) {
+        if(missing>0 && quick>(wallet.topupRemaining ?? 10000000)) {
+          block.append(inlineNotice("Hạn mức nạp còn lại không đủ để bù "+money(missing)+"."+
+            (showPayBtn?" Trả toàn bộ "+money(amount)+" qua Stripe Test bên dưới. Số dư ví giữ nguyên.":""),false));
+        } else if(missing>0) {
           block.append(inlineNotice("Số dư không đủ. Còn thiếu "+money(missing)+". Nạp tối thiểu 20.000 ₫. Phần dư được giữ trong ví.",true),
             quick<=5000000?button("Nạp nhanh "+money(quick),()=>goWallet(quick),"primary"):h("small",{},"Nạp tối đa 5 triệu mỗi lần."),
             button("Nạp số tiền khác",()=>goWallet()));

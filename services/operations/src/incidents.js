@@ -92,7 +92,18 @@ export const IncidentMethods = {
       assigneeAccountId: i.assignee_account_id,
       version: i.version,
       createdAt: iso(i.created_at),
+      ...(i.job_id ? {maintenanceJobId:i.job_id,targetType:i.target_type,targetId:i.target_id,
+        reason:i.reason,restoredAt:iso(i.restored_at)} : {}),
     };
+  },
+  async deviceIncidents(actor,jobId=null) {
+    return rows(this.pool,`SELECT CONCAT('iot-',j.job_id) incident_id,j.job_id,j.station_id,
+      d.port_id,d.kind,j.target_type,j.target_id,j.reason,j.version,j.created_at,j.restored_at,
+      CASE WHEN j.state='RESTORED' THEN 'RESOLVED' ELSE 'OPEN' END status
+      FROM device_incident d JOIN maintenance_job j ON j.job_id=d.job_id
+      JOIN station_grant g ON g.station_id=j.station_id
+      WHERE g.account_id=? AND g.enabled=TRUE`+(jobId===null?"":" AND j.job_id=?"),
+      jobId===null?[actor.id]:[actor.id,jobId]);
   },
   async incidents(actor, query) {
     if (actor.role !== "MANAGER") fail(403, "ACCESS_DENIED");
@@ -102,16 +113,24 @@ export const IncidentMethods = {
       "SELECT i.* FROM incident i JOIN station_grant g ON g.station_id=i.station_id WHERE g.account_id=? AND g.enabled=TRUE",
       [actor.id],
     );
+    data.push(...await this.deviceIncidents(actor));
     data = data.filter(
       (i) =>
         (!query.stationId || i.station_id === query.stationId) &&
         (!query.status || i.status === query.status) &&
         (!query.kind || i.kind === query.kind),
     );
-    const p = page(data, query, "incident_id");
-    return { ...p, items: p.items.map((i) => this.incidentView(i)) };
+    const p = page(data, query, "incident_id","created_at",true);
+    return { ...p, openCount:data.filter(i=>i.status!=="RESOLVED").length,
+      items: p.items.map((i) => this.incidentView(i)) };
   },
   async incidentDetail(actor, id) {
+    if(id.startsWith("iot-")){
+      if(actor.role!=="MANAGER")fail(403,"ACCESS_DENIED");
+      const [alarm]=await this.deviceIncidents(actor,id.slice(4));
+      if(!alarm)fail(404,"NOT_FOUND");
+      return this.incidentView(alarm);
+    }
     const i = await one(
       this.pool,
       "SELECT * FROM incident WHERE incident_id=?",

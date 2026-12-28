@@ -1,5 +1,5 @@
 import { ui, list, enc, openingFields, openingBody } from "./common.js";
-import { incidents } from "./incidents.js";
+import { incidents } from "./incidents.js?v=3";
 
 function renderImpactSummary(u, h, bookings, sessions) {
   const content = h(
@@ -723,7 +723,7 @@ export async function maintenance(context) {
   // Fetch open incident & customer report counts in background so badges are immediately visible.
   u.api("/operator/incidents")
     .then((data) => {
-      openIncidentCount = list(data).filter((i) => i.status !== "RESOLVED").length;
+      openIncidentCount = data.openCount ?? list(data).filter((i) => i.status !== "RESOLVED").length;
       incidentBadge.textContent = String(openIncidentCount);
       incidentBadge.hidden = openIncidentCount <= 0;
       syncNavBadge();

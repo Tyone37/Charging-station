@@ -48,3 +48,11 @@
 .lb-node .lb-switch:disabled {opacity:.66;cursor:not-allowed}
 .lb-live .lb-note[role=status]:empty {display:none}
 @media(prefers-reduced-motion:no-preference){.lb-switch span {transition:transform .18s ease}}
+.lb-total,.lb-group span {display:flex;align-items:center;gap:8px}
+.lb-total {justify-content:space-between;flex-wrap:wrap}
+.lb-total strong {font-size:1.55rem;line-height:1.15;font-variant-numeric:tabular-nums}
+.lb-total>span {padding:5px 10px;border-radius:16px;background:var(--leaf);color:var(--forest);font-weight:700}
+.lb-groups {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:10px}
+.lb-group {display:grid;gap:5px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;font-variant-numeric:tabular-nums}
+.lb-group span {color:var(--muted);font-size:.8rem}
+.lb-group i {width:10px;height:10px;border-radius:3px}

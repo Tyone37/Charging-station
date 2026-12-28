@@ -132,6 +132,14 @@ class WalletService {
     return BillingService.hash(user+"|"+String.join("|",parts));
   }
 
+  private long topupRemaining(String user,long total) {
+    long midnight=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant().toEpochMilli();
+    long day=db.queryForObject("SELECT COALESCE(SUM(amount),0) FROM wallet_entries WHERE customer_id=? AND amount>0 AND status IN ('SUCCEEDED','PENDING') AND created_at>=?",Long.class,user,midnight);
+    long incoming=db.queryForObject("SELECT COALESCE(SUM(amount),0) FROM wallet_entries WHERE customer_id=? AND amount>0 AND status='PENDING'",Long.class,user);
+    long room=Math.min(10000000-day,20000000-total-incoming);
+    return Math.max(0,room/1000*1000);
+  }
+
   @Transactional
   public Map<String,Object> view(String user) {
     long total=balance(user,true), reserved=held(user);
@@ -144,7 +152,7 @@ class WalletService {
         "invoiceId",Objects.toString(r.getString("invoice_id"),"")),user);
     var due=debts(user);
     return Map.of("debtToken",debtToken(user,due),"balance",total-reserved,"total",total,"held",reserved,
-      "state",stateOf(sec),"debts",due,"items",items,
+      "topupRemaining",topupRemaining(user,total),"state",stateOf(sec),"debts",due,"items",items,
       "refundable",Math.min(total-reserved,sources(user).stream().mapToLong(Source::remaining).sum()));
   }
 
@@ -165,10 +173,7 @@ class WalletService {
     }
     var pending=billing.row("SELECT entry_id FROM wallet_entries WHERE customer_id=? AND amount=? AND status='PENDING'",user,amount);
     if(pending!=null) return Map.of("id",column(pending,"entry_id"));
-    long midnight=LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant().toEpochMilli();
-    long day=db.queryForObject("SELECT COALESCE(SUM(amount),0) FROM wallet_entries WHERE customer_id=? AND amount>0 AND status IN ('SUCCEEDED','PENDING') AND created_at>=?",Long.class,user,midnight);
-    long incoming=db.queryForObject("SELECT COALESCE(SUM(amount),0) FROM wallet_entries WHERE customer_id=? AND amount>0 AND status='PENDING'",Long.class,user);
-    if(day+value>10000000 || total+incoming+value>20000000)
+    if(value>topupRemaining(user,total))
       throw new Api.Error(409,"TOPUP_LIMIT","Vượt hạn mức 10 triệu/ngày hoặc số dư tối đa 20 triệu, gồm cả khoản đang chờ.");
     String id="wallet-"+UUID.randomUUID();
     db.update("INSERT INTO wallet_entries(entry_id,customer_id,amount,status,created_at,request_hash) VALUES(?,?,?,'PENDING',?,?)",

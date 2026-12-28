@@ -6,7 +6,7 @@ import {
   opsIsFaultStation,
   opsHasAnyIncident,
   OPS_PILLAR_META,
-} from "./ops-map.js?v=6";
+} from "./ops-map.js?v=7";
 
 export async function stationStatusMap(context) {
   const u = ui(context);
