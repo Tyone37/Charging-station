@@ -15,6 +15,14 @@ const svgEl = (tag, attrs = {}, ...children) => {
 
 const fmtVnd = (n) => `${new Intl.NumberFormat("vi-VN").format(Math.round(Number(n) || 0))} ₫`;
 const kw = watts => (watts/1000).toLocaleString("vi-VN",{maximumFractionDigits:3})+" kW";
+function formatShare(value,total) {
+  if (!value || !total) return "0%";
+  if (value === total) return "100%";
+  const percent = value * 100 / total;
+  if (percent < .01) return "<0,01%";
+  if (percent > 99.99) return ">99,99%";
+  return percent.toLocaleString("vi-VN",{maximumFractionDigits:2})+"%";
+}
 const fmtShortVnd = (n) => {
   const v = Number(n) || 0;
   if (v >= 1_000_000) return `${(v / 1_000_000).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}M`;
@@ -43,6 +51,10 @@ export async function analytics(context) {
         : v.toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + "%";
 
   let currentWindow = "2h";
+  const loadMode=h("select",{"aria-label":"Ngưỡng đánh giá tải",style:"width:auto;max-width:100%",onchange:()=>refresh()},
+    h("option",{value:"demo"},"Mô phỏng · 2% / 10%"),
+    h("option",{value:"standard"},"Tiêu chuẩn · 15% / 60%"));
+  const getWindow=key=>u.api("/operator/analytics/utilization?"+new URLSearchParams({window:key,loadMode:loadMode.value}));
   let trendWindow = null;
   let refreshId = 0;
   const windowDefs = [
@@ -80,7 +92,7 @@ export async function analytics(context) {
       "div",
       { class: "cfg-toolbar", style: "margin-bottom:14px" },
       h("div", { class: "cfg-filter-group", role: "group", "aria-label": "Khung thời gian đo tải" }, ...windowBtns),
-      h("div", { class: "cfg-toolbar-right" }, u.button("Làm mới thống kê", refresh, "secondary")),
+      h("div", { class: "cfg-toolbar-right" }, loadMode, u.button("Làm mới thống kê", refresh, "secondary")),
     ),
     details,
     revenueHeroWrap,
@@ -119,20 +131,16 @@ export async function analytics(context) {
   }
 
   function buildRevenueBarsCard(stations) {
-    const ranked = [...stations]
-      .sort(
-        (a, b) =>
-          b.expectedRevenueVnd + b.actualRevenueVnd - (a.expectedRevenueVnd + a.actualRevenueVnd),
-      )
-      .slice(0, 7);
+    const ranked = [...stations].sort((a,b) =>
+      b.actualRevenueVnd - a.actualRevenueVnd || b.expectedRevenueVnd - a.expectedRevenueVnd);
     const maxVal = Math.max(
       1,
       ...ranked.map((s) => Math.max(s.actualRevenueVnd || 0, s.expectedRevenueVnd || 0)),
     );
     const rows = ranked.map((st, idx) => {
-      const actualPct = Math.round(((st.actualRevenueVnd || 0) / maxVal) * 100);
-      const chargingPct = Math.round(((st.chargingProjectedRevenueVnd || 0) / maxVal) * 100);
-      const scheduledPct = Math.round(((st.scheduledProjectedRevenueVnd || 0) / maxVal) * 100);
+      const actualPct = (((st.actualRevenueVnd || 0) / maxVal) * 100);
+      const chargingPct = (((st.chargingProjectedRevenueVnd || 0) / maxVal) * 100);
+      const scheduledPct = (((st.scheduledProjectedRevenueVnd || 0) / maxVal) * 100);
       const shortName = st.name.replace(/^Trạm sạc\s+/i, "");
       const row = h(
         "div",
@@ -143,7 +151,7 @@ export async function analytics(context) {
             showTip(e, st.name, [
               `Dự kiến đang sạc: ${fmtVnd(st.chargingProjectedRevenueVnd)} (${st.activeSessionsCount} phiên)`,
               `Dự kiến đặt trước: ${fmtVnd(st.scheduledProjectedRevenueVnd)} (${st.upcomingBookingsCount} lịch)`,
-              `Thực tế đã chốt: ${fmtVnd(st.actualRevenueVnd)}`,
+              `Thực thu lũy kế: ${fmtVnd(st.actualRevenueVnd)}`,
               `Đơn giá: ${fmtVnd(st.currentPriceVndPerKwh)}/kWh`,
             ]),
           onmouseleave: hideTip,
@@ -152,32 +160,32 @@ export async function analytics(context) {
           "div",
           { class: "rev-bar-head" },
           h("span", { class: "rev-bar-name" }, shortName),
-          h("strong", { class: "rev-bar-total" }, fmtVnd(st.expectedRevenueVnd)),
+          h("strong", { class: "rev-bar-total" }, fmtVnd(st.actualRevenueVnd)),
         ),
-        h(
+        st.expectedRevenueVnd > 0 ? h(
           "div",
           { class: "rev-bar-stack" },
           h("span", {
             class: "rev-bar-seg is-charging",
-            style: `width:${chargingPct}%`,
+            style: `width:${chargingPct}%;min-width:${chargingPct > 0 ? 6 : 0}px`,
             title: "Dự kiến từ phiên đang sạc",
           }),
           h("span", {
             class: "rev-bar-seg is-scheduled",
-            style: `width:${scheduledPct}%`,
+            style: `width:${scheduledPct}%;min-width:${scheduledPct > 0 ? 6 : 0}px`,
             title: "Dự kiến từ lịch đặt trước",
           }),
-        ),
+        ) : null,
         h(
           "div",
           { class: "rev-bar-actual-track" },
           h("span", {
             class: "rev-bar-seg is-actual",
-            style: `width:${actualPct}%`,
-            title: "Doanh thu thực tế đã chốt",
+            style: `width:${actualPct}%;min-width:${actualPct > 0 ? 6 : 0}px`,
+            title: "Thực thu lũy kế",
           }),
-          h("small", { class: "muted" }, `Đã thu: ${fmtShortVnd(st.actualRevenueVnd)} ₫`),
         ),
+        h("small", { class: "muted" }, `Dự kiến: ${fmtVnd(st.expectedRevenueVnd)} · Chờ thu: ${fmtVnd(st.debtVnd)}`),
       );
       return row;
     });
@@ -188,7 +196,7 @@ export async function analytics(context) {
       h(
         "div",
         { class: "analytics-chart-head" },
-        h("div", {}, h("h3", {}, "Doanh thu theo trạm"), h("p", { class: "muted" }, "So sánh doanh thu dự kiến (đang sạc & đặt trước) với đã ghi nhận")),
+        h("div", {}, h("h3", {}, "Doanh thu theo trạm"), h("p", { class: "muted" }, "Xếp theo thực thu lũy kế. Khoản nhỏ được đánh dấu bằng vạch tối thiểu 6 px.")),
         h(
           "div",
           { class: "chart-legend" },
@@ -220,13 +228,15 @@ export async function analytics(context) {
     const drawDonut = () => {
       tabRev.classList.toggle("is-active", donutMode === "revenue");
       tabLoad.classList.toggle("is-active", donutMode === "load");
-      const items =
-        donutMode === "revenue"
-          ? [
-              { label: "Phiên đang sạc", value: Number(summary.totalChargingProjectedVnd || 0), color: "#0ea5e9", fmt: fmtVnd },
-              { label: "Lịch đặt trước", value: Number(summary.totalScheduledProjectedVnd || 0), color: "#8b5cf6", fmt: fmtVnd },
-              { label: "Đã ghi nhận", value: Number(summary.totalActualRevenueVnd || 0), color: "#10b981", fmt: fmtVnd },
-            ]
+      const paid = stations.filter(st=>st.actualRevenueVnd>0)
+        .sort((a,b)=>b.actualRevenueVnd-a.actualRevenueVnd);
+      const palette = ["#10b981","#0284c7","#8b5cf6","#d97706"];
+      const shares = paid.slice(0,4).map((st,i)=>({
+        label:st.name, value:st.actualRevenueVnd, color:palette[i], fmt:fmtVnd
+      }));
+      if (paid.length>4) shares.push({label:"Các trạm khác",
+        value:paid.slice(4).reduce((sum,st)=>sum+st.actualRevenueVnd,0), color:"#64748b",fmt:fmtVnd});
+      const items = donutMode === "revenue" ? shares
           : [
               { label: "Tải cao", value: Number(summary.overloadedCount || 0), color: "#f43f5e", fmt: (v) => `${v} trạm` },
               { label: "Ổn định", value: Number(summary.balancedCount || 0), color: "#10b981", fmt: (v) => `${v} trạm` },
@@ -268,26 +278,11 @@ export async function analytics(context) {
         svg.append(ring);
         arcNodes.set(it.label, ring);
       } else if (total > 0) {
-        const minSweep = 5;
-        const rawSweeps = nonZero.map((it) => (it.value / total) * 360);
-        const deficit = rawSweeps.reduce((acc, deg) => acc + Math.max(0, minSweep - deg), 0);
-        const donorTotal = rawSweeps.reduce((acc, deg) => acc + (deg > minSweep + 10 ? deg - minSweep : 0), 0);
-        const adjSweeps = rawSweeps.map((deg) => {
-          if (deg < minSweep) return minSweep;
-          if (donorTotal > 0 && deg > minSweep + 10) {
-            return deg - deficit * ((deg - minSweep) / donorTotal);
-          }
-          return deg;
-        });
         let startDeg = 0;
-        const gapDeg = nonZero.length > 1 ? 2.5 : 0;
-        nonZero.forEach((it, idx) => {
-          const sweepDeg = adjSweeps[idx];
-          const aStart = startDeg + gapDeg / 2;
-          const aEnd = startDeg + sweepDeg - gapDeg / 2;
-          const safeEnd = aEnd > aStart + 1.5 ? aEnd : aStart + 1.5;
+        nonZero.forEach(it => {
+          const sweepDeg = it.value / total * 360;
           const arc = svgEl("path", {
-            d: donutArcPath(80, 80, r, aStart, Math.min(aStart + 359.5, safeEnd)),
+            d: donutArcPath(80, 80, r, startDeg, startDeg + sweepDeg),
             fill: "none",
             stroke: it.color,
             "stroke-width": 18,
@@ -297,7 +292,7 @@ export async function analytics(context) {
           arc.addEventListener("mousemove", (e) =>
             showTip(e, it.label, [
               `Giá trị: ${it.fmt(it.value)}`,
-              `Tỷ trọng: ${((it.value / total) * 100).toFixed(1)}%`,
+              `Tỷ trọng: ${formatShare(it.value,total)}`,
             ]),
           );
           arc.addEventListener("mouseleave", hideTip);
@@ -308,14 +303,14 @@ export async function analytics(context) {
       }
 
       const centerText = donutMode === "revenue" ? fmtShortVnd(total) + " ₫" : String(total);
-      const centerSub = donutMode === "revenue" ? "Tổng dòng tiền" : "Tổng trạm";
+      const centerSub = donutMode === "revenue" ? "Thực thu lũy kế" : "Tổng trạm";
       segsWrap.replaceChildren(
         svg,
         h("div", { class: "donut-center" }, h("strong", {}, centerText), h("span", {}, centerSub)),
       );
       legendWrap.replaceChildren(
         ...items.map((it) => {
-          const share = total > 0 ? Math.round((it.value / total) * 100) : 0;
+          const share = formatShare(it.value,total);
           const row = h(
             "div",
             {
@@ -330,7 +325,7 @@ export async function analytics(context) {
               },
             },
             h("span", { class: "donut-legend-label" }, h("i", { class: "chart-dot", style: `background:${it.color}` }), it.label),
-            h("span", { class: "donut-legend-val" }, h("strong", {}, it.fmt(it.value)), h("small", {}, `${share}%`)),
+            h("span", { class: "donut-legend-val" }, h("strong", {}, it.fmt(it.value)), h("small", {}, share)),
           );
           return row;
         }),
@@ -408,7 +403,7 @@ export async function analytics(context) {
       h(
         "div",
         { class: "analytics-chart-head" },
-        h("div", {}, h("h3", {}, "Phân bổ trực quan"), h("p", { class: "muted" }, "Chuyển nhanh giữa cơ cấu doanh thu và tải trạm")),
+        h("div", {}, h("h3", {}, "Phân bổ trực quan"), h("p", { class: "muted" }, "Tỷ trọng thực thu lũy kế theo trạm hoặc phân bổ tải")),
         h("div", { class: "chart-switch" }, tabRev, tabLoad),
       ),
       h("div", { class: "donut-layout" }, segsWrap, legendWrap),
@@ -431,7 +426,7 @@ export async function analytics(context) {
       error.textContent="Đang tải…";
       try {
         const result=!next || next===currentWindow ? dashboard :
-          await u.api("/operator/analytics/utilization?window="+encodeURIComponent(next));
+          await getWindow(next);
         if(!picker.isConnected)return;
         trendWindow=next || null;
         tooltip.hidden=true;
@@ -502,8 +497,8 @@ export async function analytics(context) {
         const onMove = (e) =>
           showTip(e, `Mốc ${pt.label}`, [
             `Dự kiến: ${fmtVnd(pt.projectedVnd)}`,
-            `Thực tế: ${fmtVnd(pt.actualVnd)}`,
-            `Phiên sạc: ${pt.sessions} · Đặt trước: ${pt.bookings}`,
+            `Thực thu: ${fmtVnd(pt.actualVnd)}`,
+            `Phiên dự kiến: ${pt.sessions} · Đặt trước: ${pt.bookings}`,
           ]);
         pDot.addEventListener("mousemove", onMove);
         pDot.addEventListener("mouseleave", hideTip);
@@ -519,18 +514,80 @@ export async function analytics(context) {
       h(
         "div",
         { class: "analytics-chart-head" },
-        h("div", {}, h("h3", {}, `Xu hướng doanh thu · ${winLabel}`), h("p", { class: "muted" }, "Rê chuột vào từng điểm để xem chi tiết doanh thu thực tế và dự kiến")),
+        h("div", {}, h("h3", {}, `Xu hướng doanh thu · ${winLabel}`), h("p", { class: "muted" }, `Thực thu trong kỳ: ${fmtVnd(data.summary.totalWindowActualRevenueVnd)} · Theo thời điểm thanh toán thành công`)),
         picker,error,
         h(
           "div",
           { class: "chart-legend" },
           h("span", {}, h("i", { class: "chart-dot is-charging" }), "Dự kiến"),
-          h("span", {}, h("i", { class: "chart-dot is-actual" }), "Thực tế"),
+          h("span", {}, h("i", { class: "chart-dot is-actual" }), "Thực thu"),
         ),
       ),
       svg,
     );
     return card;
+  }
+
+  function showRevenueDetails(kind, data) {
+    const {stations, summary:s} = data;
+    const [title, total, amount, count, unit] = {
+      projected: ["Doanh thu dự kiến",s.totalExpectedRevenueVnd,"expectedRevenueVnd",st=>st.activeSessionsCount+st.upcomingBookingsCount,"phiên và lịch"],
+      actual: ["Thực thu lũy kế",s.totalActualRevenueVnd,"actualRevenueVnd",st=>st.receiptCount,"khoản thu"],
+      debt: ["Công nợ chờ thu",s.totalDebtVnd,"debtVnd",st=>st.unpaidCount,"hóa đơn"],
+      billed: ["Tổng giá trị hóa đơn",s.totalBilledVnd,"billedVnd",st=>st.invoiceCount,"hóa đơn"],
+    }[kind];
+    const date=value=>value ? new Date(value).toLocaleString("vi-VN",{timeZone:"Asia/Ho_Chi_Minh"}) : "Chưa rõ thời điểm";
+    const list=stations.filter(st=>count(st)>0).sort((a,b)=>b[amount]-a[amount]);
+    const row=(label,value,description,id)=>h("div",{class:"rev-item"},
+      h("strong",{},label),h("strong",{},fmtVnd(value)),
+      h("small",{class:"muted"},description),h("small",{class:"muted"},id));
+    function stationDetails(st){
+      const body=h("div",{class:"rev-lines"});
+      const summary=h("summary",{},h("span",{},st.name,h("small",{class:"muted"},count(st)+" "+unit)),
+        h("strong",{},fmtVnd(st[amount])));
+      const group=h("details",{class:"rev-group"},summary,body);
+      async function loadPage(page){
+        body.replaceChildren(h("p",{role:"status"},"Đang tải hóa đơn…"));
+        try {
+          const params=new URLSearchParams({stationId:st.stationId,kind,page});
+          const result=await u.api("/operator/collections/details?"+params);
+          if(!body.isConnected)return;
+          const statuses={PAID:"Đã thanh toán",UNPAID:"Chưa thanh toán",NO_PAYMENT_REQUIRED:"Không phát sinh phí"};
+          const lines=result.items.map(item=>row(
+            kind==="actual"?"Đã thu":statuses[item.status]||item.status,item.amount,
+            (kind==="actual"?"Thu lúc "+date(item.paidAt):"Lập lúc "+date(item.createdAt)),
+            "Hóa đơn "+item.invoiceId));
+          const nav=h("div",{class:"p2-actions"},
+            page>0 ? u.button("← Trước",()=>loadPage(page-1),"secondary small"):null,
+            h("span",{},"Trang "+(page+1)),
+            result.more ? u.button("Tiếp →",()=>loadPage(page+1),"secondary small"):null);
+          body.replaceChildren(...lines);
+          if(!lines.length)body.append(u.note("Không còn hóa đơn trong trang này. Hãy làm mới thống kê."));
+          if(page>0 || result.more)body.append(nav);
+          if(page>0 || result.more)summary.scrollIntoView({block:"nearest"});
+        } catch(error){
+          body.replaceChildren(u.note(error.message || "Không tải được hóa đơn.",true),
+            u.button("Thử lại",()=>loadPage(page),"secondary small"));
+        }
+      }
+      group.addEventListener("toggle",()=>{
+        if(!group.open || body.childElementCount)return;
+        if(kind!=="projected")return void loadPage(0);
+        for(const [label,items] of [["Phiên sạc",st.chargingItems],["Đặt trước",st.bookingItems]])
+          for(const item of items)body.append(row(label,item.amount,
+            date(item.start)+" – "+date(item.end),"Cổng "+item.port+" · "+item.id));
+      });
+      return group;
+    }
+    const groups=list.map(stationDetails);
+    u.dialog(title,h("div",{class:"rev-details"},
+      h("div",{class:"rev-summary"},h("strong",{},fmtVnd(total)),
+        h("span",{},list.reduce((n,st)=>n+count(st),0)+" "+unit+" · "+list.length+" trạm")),
+      kind==="actual" ? u.note("Đã thu trong khung "+data.windowLabel+" · "+fmtVnd(s.totalWindowActualRevenueVnd)):null,
+      groups.length ? h("small",{class:"muted"},"Chọn trạm để xem từng khoản · Giờ Việt Nam") :
+        u.note(kind==="projected"?"Chưa có phiên đang sạc hoặc lịch đặt trước.":"Chưa có khoản nào trong mục này."),
+      groups));
+    if(groups.length===1)groups[0].open=true;
   }
 
   async function refresh() {
@@ -541,12 +598,12 @@ export async function analytics(context) {
     chartsWrap.replaceChildren();
     stationPager.hidden = true;
     await u.load(stationListWrap, async () => {
-      const getWindow=key=>u.api("/operator/analytics/utilization?window="+encodeURIComponent(key));
       const [data,trend]=await Promise.all([getWindow(currentWindow),
         trendWindow && trendWindow!==currentWindow ? getWindow(trendWindow).catch(()=>null) : null]);
       if(request!==refreshId)return;
       if(!trend && trendWindow!==currentWindow)trendWindow=null;
       const s = data.summary || {};
+      loadMode.value=data.loadMode || "standard";
       const th = data.thresholds || { highPct: 60, lowPct: 15, waitlistHigh: 1 };
       const cachedStations = data.stations || [];
       live.stations(cachedStations);
@@ -558,6 +615,12 @@ export async function analytics(context) {
         " tổng công suất thời gian. Doanh thu dự kiến được tính từ công suất định mức × thời lượng còn/đã đặt của các phiên đang sạc và lịch đặt trước tại các trạm được phân công." +
         (s.unclassifiedCount ? " Chưa đủ dữ liệu công suất cho " + s.unclassifiedCount + " trạm." : "");
 
+      if(data.loadMode==="demo") details.textContent += " Ngưỡng mô phỏng chỉ thay đổi phân loại tải.";
+      if(s.undatedCount) details.textContent += " Có "+s.undatedCount+" khoản thu thiếu thời điểm, chỉ tính vào lũy kế.";
+      if(data.window==="2h") details.textContent += " Khung trực tiếp gồm 1 giờ vừa qua và 1 giờ dự báo.";
+      const amountCard=(kind,title,value,caption)=>h("article",{class:"rev-hero-card "+kind},
+        h("div",{class:"rev-hero-kicker"},title),h("div",{class:"rev-hero-value"},fmtVnd(value)),
+        h("div",{class:"rev-hero-chips"},h("span",{class:"rev-chip"},caption)));
       revenueHeroWrap.replaceChildren(
         h(
           "article",
@@ -574,16 +637,26 @@ export async function analytics(context) {
         h(
           "article",
           { class: "rev-hero-card is-actual" },
-          h("div", { class: "rev-hero-kicker" }, "DOANH THU THỰC TẾ ĐÃ GHI NHẬN"),
+          h("div", { class: "rev-hero-kicker" }, "DOANH THU THỰC THU · LŨY KẾ"),
           h("div", { class: "rev-hero-value" }, fmtVnd(s.totalActualRevenueVnd)),
           h(
             "div",
             { class: "rev-hero-chips" },
             h("span", { class: "rev-chip is-actual" }, `Trong khung ${winLabel}: ${fmtVnd(s.totalWindowActualRevenueVnd)}`),
-            h("span", { class: "rev-chip" }, `Tạm tính điện đã tiêu thụ: ${fmtVnd(s.totalChargingAccruedVnd)}`),
+            h("span", { class: "rev-chip" }, `${s.receiptCount} khoản thu`),
           ),
         ),
+        amountCard("is-debt","CÔNG NỢ CHỜ THU",s.totalDebtVnd,`${s.unpaidCount} hóa đơn chưa thanh toán`),
+        amountCard("is-billed","TỔNG GIÁ TRỊ HÓA ĐƠN",s.totalBilledVnd,`${s.invoiceCount} hóa đơn lũy kế`),
       );
+
+      for(const card of revenueHeroWrap.children){
+        const kind=card.className.split("is-").pop();
+        const trigger=h("button",{class:"rev-open",type:"button","aria-haspopup":"dialog",
+          "aria-label":"Xem chi tiết "+card.querySelector(".rev-hero-kicker").textContent,
+          onclick:()=>showRevenueDetails(kind,data)},"Xem chi tiết →");
+        card.append(trigger);
+      }
 
       kpiWrap.replaceChildren(
         kpiBox("Trạm tải cao", String(s.overloadedCount || 0), `Từ ${th.highPct}% hoặc có ít nhất ${th.waitlistHigh} lượt chờ`, "tone-bad"),
@@ -646,7 +719,7 @@ export async function analytics(context) {
               h("span", { class: "p2-spec-chip rev-chip-inline is-charging" }, `Dự kiến: ${fmtVnd(st.expectedRevenueVnd)}`),
               h("span", { class: "p2-spec-chip" }, `Đang sạc: ${st.activeSessionsCount || 0}`),
               h("span", { class: "p2-spec-chip" }, `Đặt trước: ${st.upcomingBookingsCount || 0}`),
-              h("span", { class: "p2-spec-chip rev-chip-inline is-actual" }, `Đã thu: ${fmtVnd(st.actualRevenueVnd)}`),
+              h("span", { class: "p2-spec-chip rev-chip-inline is-actual" }, `Thực thu lũy kế: ${fmtVnd(st.actualRevenueVnd)}`),
               h("span", { class: "p2-spec-chip" }, `Đặt hợp lệ: ${st.totalBookings}`),
               h("span", { class: "p2-spec-chip" }, `Hoàn tất: ${st.completedSessions}`),
               h("span", { class: "p2-spec-chip" }, `Hàng chờ: ${st.waitlistCount}`),

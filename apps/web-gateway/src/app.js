@@ -94,7 +94,7 @@ const billingRoutes = [
   ["GET", /^\/admin\/wallets$/],
   ["POST", /^\/admin\/wallets\/(status|reminders)$/],
   ["POST", /^\/wallet\/(topups|pay-all|pay\/[\w-]+)$/],
-  ["GET", /^\/operator\/collections\/summary$/],
+  ["GET", /^\/operator\/collections\/(?:summary|details)$/],
   [
     "POST",
     /^\/operator\/payment-attempts\/[^/]+\/(?:evidence\/refresh|reconcile)$/,
@@ -577,7 +577,7 @@ export function createApp({
     );
     if (!isBilling && !isOperations && !isIdentity)
       return error(req, res, 404, "NOT_FOUND", "Không tìm thấy tài nguyên.");
-    const sharedAnalytics = ["/operator/analytics/utilization", "/operator/ratings"].includes(suffix);
+    const sharedAnalytics = ["/operator/analytics/utilization", "/operator/ratings", "/operator/collections/details"].includes(suffix);
     if (suffix.startsWith("/admin/") && req.user.role !== "ADMIN" ||
         suffix.startsWith("/operator/") && req.user.role !== "MANAGER" &&
           !(sharedAnalytics && req.user.role === "ADMIN"))
