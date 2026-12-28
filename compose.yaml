@@ -37,9 +37,9 @@ services:
       <<: *common
       PORT: 8082
 
-  identity:
+  identity: &identity-service
     build: ./services/identity
-    environment:
+    environment: &identity-env
       <<: *common
       PORT: 3001
       BASE_URL: http://identity:3001
@@ -68,6 +68,15 @@ services:
           "fetch('http://127.0.0.1:3001/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
         ]
 
+  identity-replica:
+    <<: *identity-service
+    environment:
+      <<: *identity-env
+      INSTANCE_ID: identity-2
+      BASE_URL: http://identity-replica:3001
+    depends_on:
+      identity: { condition: service_healthy }
+
   operations:
     build: ./services/operations
     environment:
@@ -75,6 +84,8 @@ services:
       PORT: 3002
       IOT_DEVICES_JSON: ${IOT_DEVICES_JSON:-}
       BASE_URL: http://operations:3002
+      STATION_POWER_W: ${STATION_POWER_W:-6000}
+      STATION_LIMITS_W: ${STATION_LIMITS_W:-}
       DB_HOST: mysql
       DB_PORT: 3306
       DB_NAME: operations
@@ -111,11 +122,27 @@ services:
       mysql: { condition: service_healthy }
       registry: { condition: service_started }
 
+  identity-control:
+    image: node:24-alpine
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["node", "/controller.mjs"]
+    environment:
+      PROJECT: ${COMPOSE_PROJECT_NAME}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./services/identity-control/controller.mjs:/controller.mjs:ro
+      - identity-control:/control
+
   gateway:
     build: ./apps/web-gateway
     environment:
       <<: *common
       PORT: 3000
+      IDENTITY_CONTROL_SOCKET: /control/identity.sock
+      DEMO_MANAGER_ID: ${DEMO_MANAGER_ID-manager-1}
       PAYMENT_SERVICE: http://payment:4003
       PUBLIC_ORIGIN: http://localhost:${WEB_PORT:-3000}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
@@ -123,7 +150,10 @@ services:
       - "127.0.0.1:${WEB_PORT:-3000}:3000"
     volumes:
       - station-uploads:/app/uploads/stations
+      - identity-control:/control:ro
     depends_on:
+      identity-control: { condition: service_started }
+      identity-replica: { condition: service_healthy }
       identity: { condition: service_healthy }
       operations: { condition: service_healthy }
       billing: { condition: service_started }
@@ -158,6 +188,7 @@ services:
     environment:
       <<: *common
       SOURCE_ID: charger-a
+      DYNAMIC_POWER: "true"
       SOURCE_KEY: ${CHARGER_A_KEY}
       PORT: 4001
       CALLBACK_URL: http://operations:3002
@@ -169,6 +200,7 @@ services:
     environment:
       <<: *common
       SOURCE_ID: charger-b
+      DYNAMIC_POWER: "true"
       SOURCE_KEY: ${CHARGER_B_KEY}
       PORT: 4002
       CALLBACK_URL: http://operations:3002
@@ -204,6 +236,7 @@ services:
       - payment-data:/data
 
 volumes:
+  identity-control:
   mysql-data:
   charger-a-data:
   charger-b-data:

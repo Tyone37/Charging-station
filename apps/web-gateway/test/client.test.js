@@ -140,3 +140,41 @@ test("double click invokes one write while its button is in flight and releases 
   assert.equal(attributes.has("aria-busy"), false);
   assert.equal(error.message, "timeout");
 });
+
+test("wallet PINs and passwords never enter persistent intent keys",async()=>{
+  const saved=[];
+  const client=createApiClient({getUser:()=>({accountId:"u"}),storage:{
+    getItem:k=>{saved.push(k)},setItem:k=>saved.push(k),removeItem:k=>saved.push(k)
+  },fetchImpl:async()=>new Response("{}")});
+  for(const path of ["/wallet/pay/invoice","/wallet/refunds","/wallet/security"])
+    await client(path,{method:"POST",body:{pin:"560321",newPin:"876123",amount:40000}});
+  assert.ok(saved.length);
+  assert.doesNotMatch(JSON.stringify(saved),/560321|876123/);
+});
+
+test("401 only expires an active session and ignores /auth/me or unauthenticated calls", async () => {
+  let user = null,
+    expired = 0;
+  const client = createApiClient({
+    getUser: () => user,
+    onSessionExpired: () => {
+      expired++;
+    },
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ code: "UNAUTHORIZED" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }),
+  });
+  await assert.rejects(client("/auth/me"), { status: 401 });
+  await assert.rejects(client("/admin/rfid/cards"), { status: 401 });
+  assert.equal(expired, 0);
+
+  user = { accountId: "admin-1", csrfToken: "csrf" };
+  await assert.rejects(client("/auth/me"), { status: 401 });
+  await assert.rejects(client("/auth/register", { method: "POST", body: {} }), { status: 401 });
+  assert.equal(expired, 0);
+
+  await assert.rejects(client("/bookings"), { status: 401 });
+  assert.equal(expired, 1);
+});

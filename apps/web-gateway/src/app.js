@@ -1,4 +1,5 @@
 import express from "express";
+import {identityControl} from "./identity-control.js";
 import { installGps } from "./gps.js";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -36,21 +37,29 @@ const operationsRoutes = [
   ["POST", /^\/waitlist\/[^/]+\/cancel$/],
   ["GET", /^\/notifications$/],
   ["POST", /^\/notifications\/read-all$/],
+  ["POST", /^\/notifications\/clear$/],
   ["POST", /^\/notifications\/[^/]+\/read$/],
+  ["POST", /^\/notifications\/[^/]+\/delete$/],
   ["GET", /^\/sessions\/[^/]+$/],
   ["POST", /^\/sessions\/[^/]+\/(?:stop|report)$/],
   ["GET", /^\/operator\/reports$/],
-  ["POST", /^\/operator\/reports\/[^/]+\/(?:acknowledge|respond)$/],
+  ["POST", /^\/operator\/reports\/[^/]+\/(?:acknowledge|respond|delete)$/],
   ["GET", /^\/operator\/analytics\/utilization$/],
   ["GET", /^\/operator\/stations$/],
   ["GET", /^\/operator\/stations\/[^/]+\/tariffs$/],
   ["POST", /^\/operator\/stations\/[^/]+\/tariffs$/],
   ["GET", /^\/operator\/sales$/],
   ["GET", /^\/admin\/stations\/[^/]+\/grants$/],
+  ["GET", /^\/admin\/stations\/[^/]+\/config$/],
   ["GET", /^\/admin\/stations$/],
+  ["POST", /^\/admin\/stations\/[^/]+\/(?:update|activate|pillars)$/],
+  ["POST", /^\/admin\/pillars\/[^/]+\/(?:update|activate|ports)$/],
+  ["POST", /^\/admin\/ports\/[^/]+\/(?:update|activate)$/],
+  ["POST", /^\/admin\/changes\/(?:preview|commit)$/],
+  ["POST", /^\/admin\/maintenance\/[^/]+\/restore$/],
   ["GET", /^\/admin\/rfid\/cards$/],
   ["POST", /^\/admin\/rfid\/pair(?:\/cancel)?$/],
-  ["POST", /^\/admin\/rfid\/cards\/[^/]+\/(?:disable|enable)$/],
+  ["POST", /^\/admin\/rfid\/cards\/[^/]+\/(?:disable|enable|unlink)$/],
   ["GET", /^\/operator\/stations\/[^/]+\/config$/],
   ["POST", /^\/admin\/stations\/[^/]+\/grants\/[^/]+$/],
   ["POST", /^\/operator\/stations$/],
@@ -74,8 +83,13 @@ const identityRoutes = [
   ["POST", /^\/admin\/accounts\/[^/]+\/(?:access|lock|unlock)$/],
 ];
 const billingRoutes = [
+  ["POST", /^\/invoices\/[^/]+\/rating$/],
+  ["GET", /^\/operator\/ratings$/],
   ["GET", /^\/wallet$/],
-  ["POST", /^\/wallet\/(topups|pay\/[\w-]+)$/],
+  ["POST", /^\/wallet\/(security|refunds)$/],
+  ["GET", /^\/admin\/wallets$/],
+  ["POST", /^\/admin\/wallets\/(status|reminders)$/],
+  ["POST", /^\/wallet\/(topups|pay-all|pay\/[\w-]+)$/],
   ["GET", /^\/operator\/collections\/summary$/],
   [
     "POST",
@@ -133,9 +147,10 @@ export function createApp({
     next();
   });
   const jsonSmall = express.json({ limit: "32kb" });
-  const jsonUpload = express.json({ limit: "5mb" });
+  const jsonUpload = express.json({ limit: "6mb" });
   app.use((req, res, next) =>
-    req.path === "/api/v1/operator/stations/upload-image"
+    req.path === "/api/v1/operator/stations/upload-image" ||
+    req.path === "/api/v1/admin/stations/upload-image"
       ? jsonUpload(req, res, next)
       : jsonSmall(req, res, next),
   );
@@ -287,6 +302,36 @@ export function createApp({
       );
     next();
   });
+  let nextProbe = 0;
+  const dockerIdentity=identityControl(upstream);
+  app.post("/api/v1/operator/analytics/identity", async (req,res)=>{
+    if (!["MANAGER","ADMIN"].includes(req.user.role)) return error(req,res,403,"ACCESS_DENIED","Không đủ quyền.");
+    const {id,enabled}=req.body||{};
+    if (typeof id!=="string" || typeof enabled!=="boolean")
+      return error(req,res,400,"INVALID_INSTANCE","Thông tin instance không hợp lệ.");
+    return reply(req,res,await dockerIdentity.change(req.user,{id,enabled}));
+  });
+  app.get("/api/v1/operator/analytics/traffic", async (req,res)=>{
+    if (!["MANAGER","ADMIN"].includes(req.user.role)) return error(req,res,403,"ACCESS_DENIED","Không đủ quyền.");
+    res.json(await dockerIdentity.status(req.user));
+  });
+  app.post("/api/v1/operator/analytics/probe", async (req,res)=>{
+    if (!["MANAGER","ADMIN"].includes(req.user.role)) return error(req,res,403,"ACCESS_DENIED","Không đủ quyền.");
+    if (Date.now()<nextProbe) return error(req,res,429,"PROBE_BUSY","Vui lòng chờ 5 giây trước khi thử lại.");
+    nextProbe=Date.now()+5000;
+    const results=await Promise.all(Array.from({length:10},async ()=>{
+      const route=[];
+      const result=await upstream("identity","/health",{onDispatch:id=>route.push(id)});
+      return {route,ok:result.status===200};
+    }));
+    res.json({results});
+  });
+  app.get("/api/v1/operator/analytics/power", async(req,res)=>{
+    if (!["MANAGER","ADMIN"].includes(req.user.role)) return error(req,res,403,"ACCESS_DENIED","Không đủ quyền.");
+    const stationId=encodeURIComponent(req.query.stationId||"");
+    return reply(req,res,await upstream("operations","/api/v1/operator/analytics/power?stationId="+stationId,
+      {headers:context(req,req.user)}));
+  });
   app.use("/api/v1/operator/sales", (req, res, next) => {
     if (req.user.role !== "MANAGER")
       return error(req, res, 403, "ACCESS_DENIED", "Chỉ quản lý được tra cứu giao dịch.");
@@ -368,9 +413,9 @@ export function createApp({
         }
       : { invoiceState: "PENDING_CREATION" };
   }
-  app.post("/api/v1/operator/stations/upload-image", (req, res) => {
-    if (req.user.role !== "MANAGER")
-      return error(req, res, 403, "ACCESS_DENIED", "Chỉ người quản lý được tải ảnh trạm.");
+  const handleUploadImage = (req, res) => {
+    if (!["MANAGER", "ADMIN"].includes(req.user.role))
+      return error(req, res, 403, "ACCESS_DENIED", "Chỉ người quản lý hoặc quản trị viên được tải ảnh trạm.");
     const dataUrl = typeof req.body?.dataUrl === "string" ? req.body.dataUrl : "";
     const match = dataUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/);
     if (!match)
@@ -379,11 +424,18 @@ export function createApp({
     const buf = Buffer.from(match[2].replace(/\s+/g, ""), "base64");
     if (!buf.length || buf.length > 3.5 * 1024 * 1024)
       return error(req, res, 400, "VALIDATION_ERROR", "Kích thước ảnh tối đa 3.5 MB.");
-    mkdirSync(uploadsDir, { recursive: true });
-    const filename = `st-${randomUUID().slice(0, 12)}.${ext}`;
-    writeFileSync(join(uploadsDir, filename), buf);
-    return res.status(201).json({ imageUrl: `/uploads/stations/${filename}` });
-  });
+    try {
+      mkdirSync(uploadsDir, { recursive: true });
+      const filename = `st-${randomUUID().slice(0, 12)}.${ext}`;
+      writeFileSync(join(uploadsDir, filename), buf);
+      return res.status(201).json({ imageUrl: `/uploads/stations/${filename}` });
+    } catch (err) {
+      console.error("[upload-image] failed to save station image:", err?.code || err?.message || err);
+      return error(req, res, 500, "UPLOAD_FAILED", "Không thể lưu ảnh trạm trên máy chủ.");
+    }
+  };
+  app.post("/api/v1/operator/stations/upload-image", handleUploadImage);
+  app.post("/api/v1/admin/stations/upload-image", handleUploadImage);
   app.get("/api/v1/bookings/:id", async (req, res) => {
     const result = await upstream(
       "operations",
@@ -488,10 +540,23 @@ export function createApp({
   }
   app.use("/api/v1", async (req, res) => {
     const suffix = req.path;
+    const verifyEntry=suffix.match(/^\/admin\/wallets\/verify\/((?:wallet|refund)-[\w-]+)$/);
+    if(verifyEntry && req.method==="GET"){
+      if(req.user.role!=="ADMIN")return error(req,res,403,"ACCESS_DENIED","Chỉ quản trị viên.");
+      const proof=await stripeInfo("/internal/v1/verify-wallet/"+verifyEntry[1]).catch(()=>null);
+      if(!proof)return error(req,res,503,"VERIFY_FAILED","Chưa xác minh được giao dịch với Stripe.");
+      return res.set("Cache-Control","no-store").json(proof);
+    }
     const walletRead = suffix.match(/^\/notifications\/wallet(?:%3A|:)([\w-]+)\/read$/i);
     if (req.user.role === "CUSTOMER" && req.method === "POST" && walletRead) {
       return reply(req,res,await upstream("billing",
         `/api/v1/wallet/notifications/${walletRead[1]}/read`,
+        {method:"POST",headers:context(req,req.user),body:{}}));
+    }
+    const walletDelete = suffix.match(/^\/notifications\/wallet(?:%3A|:)([\w-]+)\/delete$/i);
+    if (req.user.role === "CUSTOMER" && req.method === "POST" && walletDelete) {
+      return reply(req,res,await upstream("billing",
+        `/api/v1/wallet/notifications/${walletDelete[1]}/delete`,
         {method:"POST",headers:context(req,req.user),body:{}}));
     }
     const isBilling =
@@ -508,15 +573,30 @@ export function createApp({
     );
     if (!isBilling && !isOperations && !isIdentity)
       return error(req, res, 404, "NOT_FOUND", "Không tìm thấy tài nguyên.");
-    const sharedAnalytics = suffix === "/operator/analytics/utilization";
+    const sharedAnalytics = ["/operator/analytics/utilization", "/operator/ratings"].includes(suffix);
     if (suffix.startsWith("/admin/") && req.user.role !== "ADMIN" ||
         suffix.startsWith("/operator/") && req.user.role !== "MANAGER" &&
           !(sharedAnalytics && req.user.role === "ADMIN"))
       return error(req, res, 403, "ACCESS_DENIED", "Tài khoản không có quyền thực hiện thao tác này.");
     if (req.method === "POST" && suffix === "/operator/stations" && !canCreateStation(req.user))
       return error(req, res, 403, "ACCESS_DENIED", "Chưa được cấp quyền tạo trạm.");
+    if (suffix === "/wallet/security" && ["activate","reactivate","reset","unlock"].includes(req.body?.action)) {
+      const check = await upstream("identity","/internal/v1/reauth",{
+        method:"POST", headers:context(req,req.user),body:{password:req.body.password}
+      });
+      if(check.status!==200 || !check.body?.verified)
+        return error(req,res,check.status===429?429:403,"REAUTH_FAILED",check.body?.message || "Không thể xác nhận mật khẩu.");
+      delete req.body.password;
+    }
+    const closingWallet=suffix==="/wallet/security" && req.body?.action==="close";
+    if (suffix==="/wallet/refunds" || closingWallet) {
+      const check=await upstream("operations","/internal/v1/wallet-check",{method:"GET",headers:context(req,req.user)});
+      if(check.status!==200 || !check.body?.allowed)
+        return error(req,res,409,closingWallet?"WALLET_BUSY":"REFUND_BLOCKED",
+          closingWallet?"Hãy kết thúc phiên sạc và đợi lập hóa đơn trước khi đóng ví.":"Hãy kết thúc phiên sạc và thanh toán hóa đơn trước khi hoàn tiền.");
+    }
     const paymentAttempt=paymentUrl && isBilling && suffix.startsWith("/invoices/") && suffix.endsWith("/payment-attempts");
-    if((paymentAttempt || suffix==="/wallet/topups") && req.method==="POST"){
+    if((paymentAttempt || suffix==="/wallet/topups" || suffix==="/wallet/refunds") && req.method==="POST"){
       const info=await stripeInfo("/health").catch(()=>null);
       if(!info?.ready || info.provider!=="stripe")
         return error(req,res,503,"STRIPE_UNAVAILABLE","Stripe Test chưa sẵn sàng. Vui lòng thử lại sau.");
@@ -525,10 +605,10 @@ export function createApp({
       ? req.originalUrl.slice(req.originalUrl.indexOf("?"))
       : "";
     const includeWallet = req.user.role === "CUSTOMER" &&
-      (suffix === "/notifications" || suffix === "/notifications/read-all");
+      (suffix === "/notifications" || suffix === "/notifications/read-all" || suffix === "/notifications/clear");
     const walletFeed = includeWallet ? upstream("billing", "/api/v1/wallet"+suffix, {
       method:req.method, headers:context(req,req.user),
-      ...(req.method === "POST" ? {body:{}} : {}),
+      ...(req.method === "POST" ? {body: suffix === "/notifications/clear" ? (req.body || {}) : {}} : {}),
     }).catch(() => null) : null;
     const result = await upstream(
       isBilling ? "billing" : isIdentity ? "identity" : "operations",
@@ -539,10 +619,30 @@ export function createApp({
         ...(req.method === "POST" ? { body: req.body || {} } : {}),
       },
     );
+    if (req.method === "GET" && suffix === "/bookings" && req.user.role === "CUSTOMER" && result.status === 200) {
+      const completed = (result.body.items || []).filter(b => b.status === "COMPLETED");
+      if (completed.length) {
+        const ratings = await upstream("billing", "/internal/v1/billing/booking-ratings", {
+          method:"POST", headers:context(req, req.user), body:completed.map(b=>b.bookingId),
+        }).catch(()=>null);
+        if (ratings?.status === 200) {
+          const byId = new Map(ratings.body.items.map(r=>[r.bookingId,r]));
+          for (const booking of completed) booking.rating = byId.get(booking.bookingId);
+        }
+      }
+    }
     if (includeWallet && result.status === 200) {
       const wallet = await walletFeed;
       if (req.method === "POST" && wallet?.status !== 200)
-        return error(req,res,503,"WALLET_UNAVAILABLE","Chưa thể đánh dấu thông báo ví đã đọc.");
+        return error(
+          req,
+          res,
+          503,
+          "WALLET_UNAVAILABLE",
+          suffix === "/notifications/clear"
+            ? "Chưa thể xóa thông báo ví."
+            : "Chưa thể đánh dấu thông báo ví đã đọc.",
+        );
       if (req.method === "GET" && wallet?.status === 200 && Array.isArray(wallet.body.items)) {
         const limit = Math.min(50, Math.max(1, Math.trunc(Number(req.query.limit || 30)) || 30));
         result.body.items = [...result.body.items,...wallet.body.items]

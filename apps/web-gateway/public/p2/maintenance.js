@@ -477,6 +477,21 @@ export async function maintenance(context) {
                   "danger-soft",
                 )
               : null,
+            rep.status === "RESOLVED" || Boolean(rep.managerReply && String(rep.managerReply).trim())
+              ? u.button(
+                  "Xóa báo cáo",
+                  async () => {
+                    const ok = window.confirm(
+                      `Xóa báo cáo "${reportCatLabel(rep.category)}" tại ${rep.pillarLabel}? Thao tác không thể hoàn tác.`,
+                    );
+                    if (!ok) return;
+                    await u.post(`/operator/reports/${enc(rep.reportId)}/delete`, {});
+                    u.notify("Đã xóa báo cáo sự cố.", "success");
+                    await loadReports();
+                  },
+                  "danger-soft",
+                )
+              : null,
           ),
         );
         const heading = card.querySelector(".p2-record-heading");
@@ -860,7 +875,7 @@ export async function maintenance(context) {
       clearInterval(liveTimer);
       return;
     }
-    if (document.hidden || document.querySelector("dialog[open]")) return;
+    if (document.hidden || target.closest("[hidden]") || document.querySelector("dialog[open]")) return;
     if (activeSection === "maintenance") void refresh(true);
     else if (activeSection === "incidents") void incidentCtrl?.refresh(true);
     else if (activeSection === "reports") void loadReports(true);

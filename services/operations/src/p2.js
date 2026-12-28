@@ -16,8 +16,8 @@ export function installManagement(ops, events, options) {
   ops.management = m;
   return m;
 }
-export async function stationConfig(m, actor, id) {
-  await m.grant(m.pool, actor, id);
+export async function stationConfig(m, actor, id, opts = {}) {
+  await m.access(m.pool, actor, id, null, opts);
   const s = await one(m.pool, "SELECT * FROM station WHERE station_id=?", [id]);
   const ps = await rows(
       m.pool,

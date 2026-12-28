@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.*;
 import java.net.http.*;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -78,6 +79,56 @@ class PaymentWorker {
         headers.firstValue("X-Sent-At").orElse(null), headers.firstValue("X-Signature").orElse(null),
         "PUT",path,result.body(),id,id);
     tx.execute(t -> WalletService.credit(db,proof));
+  }
+
+  @Scheduled(fixedDelay=3000)
+  void syncRefund() throws Exception {
+    long now=System.currentTimeMillis();
+    var jobs=db.queryForList("""
+      SELECT e.entry_id,e.customer_id,e.amount,a.original_id FROM wallet_entries e
+      JOIN wallet_refund_allocations a ON a.entry_id=e.entry_id
+      WHERE e.status='PROCESSING' AND e.next_at<=? ORDER BY e.next_at LIMIT 1
+      """,now);
+    if(jobs.isEmpty()) return;
+    var job=jobs.getFirst();
+    String id=value(job,"entry_id"), original=value(job,"original_id"), user=value(job,"customer_id");
+    long amount=-Long.parseLong(value(job,"amount"));
+    if(db.update("UPDATE wallet_entries SET next_at=? WHERE entry_id=? AND next_at<=? AND status='PROCESSING'",now+30000,id,now)!=1) return;
+    String path="/internal/v1/refunds/"+id;
+    String body=json.writeValueAsString(Map.of("original",original,"amount",amount));
+    var request=HttpRequest.newBuilder(URI.create(url+path)).timeout(Duration.ofSeconds(9))
+      .header("X-Internal-Key",key).header("Content-Type","application/json")
+      .PUT(HttpRequest.BodyPublishers.ofString(body)).build();
+    var response=client.send(request,HttpResponse.BodyHandlers.ofString());
+    if(response.statusCode()!=200) return;
+    var headers=response.headers();
+    source.verify(headers.firstValue("X-Source-Id").orElse(null),headers.firstValue("X-Sent-At").orElse(null),
+      headers.firstValue("X-Signature").orElse(null),"PUT",path,response.body());
+    var data=json.readTree(response.body());
+    if(!id.equals(data.path("id").asText()) || !original.equals(data.path("original").asText())
+        || amount!=data.path("amount").asLong()) throw Api.invalid();
+    String status=data.path("state").asText(), ref=data.path("providerId").asText(null);
+    if(!Set.of("PROCESSING","SUCCEEDED","FAILED","CANCELED").contains(status) ||
+       ("SUCCEEDED".equals(status) && ref==null)) throw Api.invalid();
+    tx.executeWithoutResult(t->{
+      if(db.update("UPDATE wallet_entries SET status=? WHERE entry_id=? AND status='PROCESSING'",status,id)!=1) return;
+      db.update("UPDATE wallet_refund_allocations SET provider_id=? WHERE entry_id=?",ref,id);
+      if(status.equals("SUCCEEDED")) db.update("UPDATE wallets SET balance=balance-? WHERE customer_id=?",amount,user);
+      if(!status.equals("PROCESSING")) WalletService.notifyWallet(db,id,user);
+    });
+  }
+
+  @Scheduled(fixedDelay=60000)
+  void reminders() {
+    var delays=db.queryForObject("SELECT minutes_list FROM wallet_policy WHERE id=1",String.class).split(",");
+    long now=System.currentTimeMillis();
+    for(var row:db.queryForList("SELECT customer_id,invoice_id,created_at FROM invoices WHERE status='UNPAID'")) {
+      String invoice=value(row,"invoice_id");
+      long age=now-Instant.parse(value(row,"created_at")).toEpochMilli();
+      int latest=Arrays.stream(delays).mapToInt(Integer::parseInt).filter(m->age>=m*60000L).max().orElse(0);
+      if(latest>0) db.update("INSERT IGNORE INTO wallet_reminders(reminder_id,customer_id,invoice_id,notified_at) VALUES(?,?,?,?)",
+        BillingService.hash(invoice+":"+latest),value(row,"customer_id"),invoice,now);
+    }
   }
 
   private Map<String, Object> claim() {

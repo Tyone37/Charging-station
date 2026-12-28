@@ -32,12 +32,15 @@ export class Simulator {
     file,
     now = Date.now,
     speed = 60,
+    dynamicPower = process.env.DYNAMIC_POWER === "true",
     paymentOutcome = "SUCCEEDED",
   }) {
     this.source = source;
     this.file = file;
     this.now = now;
     this.speed = speed;
+    this.dynamicPower = dynamicPower;
+    this.plans = [];
     this.paymentOutcome = paymentOutcome;
     this.state = existsSync(file)
       ? JSON.parse(readFileSync(file, "utf8"))
@@ -82,16 +85,81 @@ export class Simulator {
     return body;
   }
 
-  measure(session) {
-    const elapsed = Math.max(
-      0,
-      Math.min(this.now(), Date.parse(session.stopAt)) -
-        Date.parse(session.startedAt),
+  maxTargetWh(session) {
+    const cfg = this.state.batteryConfig || {};
+    const initial = Number(session.initialSocPct ?? cfg.initialSocPct ?? 25);
+    const target = Number(session.targetSocPct ?? cfg.targetSocPct ?? 100);
+    const cap = Math.max(
+      1000,
+      Number(session.batteryCapacityWh ?? cfg.batteryCapacityWh ?? 60000),
     );
-    const speed = ((session.speed ?? this.speed) * powerW(session, this.state.batteryConfig)) / 3600;
-    return this.source === "charger-a"
-      ? sourceA(elapsed, speed)
-      : sourceB(elapsed, speed);
+    const manualOffset = Number(session.socOffsetPct || 0);
+    const neededPct = Math.max(0, target - (initial + manualOffset));
+    return Math.ceil((neededPct / 100) * cap);
+  }
+
+  acceptPlans(plans) {
+    if (!Array.isArray(plans)) return;
+    const now = this.now();
+    for (const plan of plans) {
+      if (!Number.isSafeInteger(plan.start) || plan.end !== plan.start+3000 ||
+          plan.end <= now || plan.start > now+3000 || !plan.watts ||
+          !Object.values(plan.watts).every(w=>Number.isInteger(w) && w>=0 && w<=3600)) continue;
+      if (!this.plans.some(p=>p.start===plan.start))
+        this.plans.push({...plan,received:now});
+    }
+    // Keep expired intervals until the next meter tick consumes them.
+    const since = Object.values(this.state.sessions).reduce((t,s)=>
+      s.stopped ? t : Math.min(t,s.lastMeasuredAt ?? now),now);
+    this.plans = this.plans.filter(p=>p.end>since);
+  }
+
+  currentPower(session,now=this.now()) {
+    const demand = powerW(session,this.state.batteryConfig);
+    if (!this.dynamicPower) return demand;
+    const slot = this.plans.find(p=>p.start<=now && now<p.end);
+    return Math.min(demand,slot?.watts[session.sessionId] ?? 0);
+  }
+
+  measure(session) {
+    const nowMs = Math.min(this.now(), Date.parse(session.stopAt));
+    const prevWh = Number(session.energyWh || 0);
+    // Legacy sessions without incremental state anchor to their current energy so
+    // changing SIM_SPEED mid-session never retroactively multiplies old elapsed time.
+    if (session.lastMeasuredAt === undefined || session.simElapsedMs === undefined) {
+      session.simElapsedMs =
+        this.source === "charger-a"
+          ? prevWh * 1000
+          : Math.floor((prevWh / 9) * 10000);
+      session.lastMeasuredAt = nowMs;
+    }
+    const deltaMs = Math.max(0, nowMs - session.lastMeasuredAt);
+    if (this.dynamicPower) {
+      // Integrate only received, unexpired grants. Never bill gaps after an outage.
+      let wattMs = session.remainderWms ?? 0;
+      for (const slot of this.plans) {
+        const start = Math.max(session.lastMeasuredAt,slot.start,slot.received);
+        const duration = Math.max(0,Math.min(nowMs,slot.end)-start);
+        const watts = Math.min(powerW(session,this.state.batteryConfig),slot.watts[session.sessionId] ?? 0);
+        wattMs += duration * watts * (session.speed ?? this.speed);
+      }
+      session.remainderWms = wattMs % 3600000;
+      session.lastMeasuredAt = Math.max(session.lastMeasuredAt,nowMs);
+      return String(Math.max(prevWh,Math.min(this.maxTargetWh(session),prevWh+Math.floor(wattMs/3600000))));
+    }
+    const rate =
+      ((session.speed ?? this.speed) *
+        powerW(session, this.state.batteryConfig)) /
+      3600;
+    session.simElapsedMs += deltaMs * rate;
+    session.lastMeasuredAt = Math.max(session.lastMeasuredAt, nowMs);
+    const rawWh =
+      this.source === "charger-a"
+        ? sourceA(session.simElapsedMs, 1)
+        : sourceB(session.simElapsedMs, 1);
+    const capWh = this.maxTargetWh(session);
+    const clamped = Math.max(prevWh, Math.min(Number(rawWh), capWh));
+    return String(Math.floor(clamped));
   }
 
   finish(session, commandId, signalReason = "VEHICLE_FULL") {
@@ -170,6 +238,8 @@ export class Simulator {
       session = {
         ...input,
         startedAt: new Date(this.now()).toISOString(),
+        lastMeasuredAt: this.now(),
+        simElapsedMs: 0,
         sequence: 0,
         energyWh: "0",
         stopped: false,
@@ -182,7 +252,7 @@ export class Simulator {
         didEnergize: !late,
         connectorOccupied: !late,
         energyWh: "0",
-        powerW: late ? "0" : String(powerW(session)),
+        powerW: late ? "0" : String(this.currentPower(session)),
       });
       if (late) {
         session.stopped = true;
@@ -221,7 +291,7 @@ export class Simulator {
           const socPct = this.computeSoc(session, session.energyWh);
           this.event(session, "METER", {
             energyWh: session.energyWh,
-            powerW: String(powerW(session, this.state.batteryConfig)),
+            powerW: String(this.currentPower(session)),
             socPct,
             final: false,
           });

@@ -93,11 +93,28 @@ int earlyStage=0,earlyMinutes=0;
 uint32_t earlyAt=0;
 String earlyBooking,earlyStartTime,earlyEndTime;
 const char* pattern="";
+// Active buzzer: four bars of 3/4 at 144 BPM, one bit per sixteenth.
+constexpr char fullRhythm[] =
+ "1010" "1110" "1000"
+ "1010" "1111" "1000"
+ "1010" "1110" "1010"
+ "1100" "1010" "1111";
+constexpr uint32_t fullBeatMs=104;
+static_assert((sizeof(fullRhythm)-1)*fullBeatMs==4992,"Full alert duration");
+bool playingFull=false;
 void sound(const char* pulses){
  if(fault)return;
  pattern=pulses;soundAt=millis();
 }
 void tickSound(uint32_t now){
+ if(playingFull){
+  size_t beat=(now-fullAt)/fullBeatMs;
+  if(!fault&&!charging&&beat<sizeof(fullRhythm)-1){
+   digitalWrite(BUZZER,fullRhythm[beat]=='1');
+   return;
+  }
+  playingFull=false;
+ }
  uint32_t elapsed=now-beepsAt;
  size_t step=(now-soundAt)/50;
  bool active=false;
@@ -276,7 +293,13 @@ void loop(){
  bool edge;portENTER_CRITICAL(&mux);edge=fireEdge;fireEdge=false;portEXIT_CRITICAL(&mux);
  if(edge||digitalRead(FIRE_PIN)==LOW)trip();
  if(digitalRead(SHORT_SIM_PIN)==LOW){if(!shortSince)shortSince=now;if(now-shortSince>=50)trip("SHORT_CIRCUIT_SIMULATED");}else shortSince=0;
- if(charging&&digitalRead(FULL_SIGNAL_PIN)==LOW){if(!fullSince)fullSince=now;if(now-fullSince>=100){output(false);charging=false;fullAt=now;sound("11001100111111");lastDisplay=now-1100;event("CHARGE_COMPLETED","FULL_SIGNAL");}}else fullSince=0;
+ if(charging&&digitalRead(FULL_SIGNAL_PIN)==LOW){
+  if(!fullSince)fullSince=now;
+  if(now-fullSince>=100){
+   output(false);charging=false;fullAt=now;playingFull=true;
+   lastDisplay=now-1100;event("CHARGE_COMPLETED","FULL_SIGNAL");
+  }
+ }else fullSince=0;
  if(digitalRead(FIRE_PIN)==HIGH&&digitalRead(SHORT_SIM_PIN)==HIGH){if(!clearAt)clearAt=now;}else clearAt=0;
  tickSound(millis());
  tickRgbLed(now);

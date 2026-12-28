@@ -291,6 +291,7 @@ export async function rfidCards(context) {
           }
           actions.push(enableBtn, replaceBtn);
         }
+        if (card) actions.push(u.button("Hủy liên kết", () => confirmUnlink(acc, card), "danger"));
 
         const metaLines = [
           h(
@@ -346,6 +347,22 @@ export async function rfidCards(context) {
         await refresh(false);
       },
       "Mất thẻ hoặc tạm khóa theo yêu cầu",
+    );
+  }
+
+  function confirmUnlink(acc, { cardMask, updatedAt }) {
+    u.dialog(
+      `Hủy liên kết thẻ · ${acc.identifier}`,
+      u.note(`Thẻ ${cardMask} sẽ ngừng dùng cho ${acc.identifier}. Bạn có thể quét lại thẻ để cấp cho tài khoản khác.`),
+      h("div", { class: "p2-actions" },
+        u.button("Giữ liên kết", () => u.closeDialog(), "secondary"),
+        u.button("Hủy liên kết", async () => {
+          await u.post(`/admin/rfid/cards/${enc(acc.accountId)}/unlink`, { cardMask, updatedAt });
+          u.closeDialog();
+          u.notify("Đã hủy liên kết. Chọn Cấp thẻ ở tài khoản mới để quét lại thẻ.");
+          await refresh(false);
+        }, "danger"),
+      ),
     );
   }
 
@@ -612,7 +629,7 @@ export async function rfidCards(context) {
       stopPairTimers();
       return;
     }
-    if (document.hidden) return;
+    if (document.hidden || target.closest("[hidden]")) return;
     if (document.querySelector("#detail-dialog")?.open) return;
     void refresh(true);
   }, 5000);

@@ -234,11 +234,42 @@ export function createRfidHandlers(ops) {
     });
   };
 
-  return { listCards, startPair, cancelPair, disableCard, enableCard };
+  const unlinkCard = async (actor, customerId, body, correlationId) => {
+    requireAdmin(actor);
+    identifier(customerId);
+    return transaction(ops.pool, async (c) => {
+      const pairing = await one(c,
+        "SELECT port_id FROM iot_pair WHERE customer_id=? AND state='WAITING' AND expires_at>? FOR UPDATE",
+        [customerId, sqlTime(ops.now())]);
+      if (pairing) fail(409, "PAIR_PENDING", "Hãy hủy lượt chờ quét thẻ trước khi hủy liên kết.");
+      const busy = await one(c,
+        "SELECT s.session_id FROM charging_session s JOIN port_hold h ON h.session_id=s.session_id WHERE s.customer_id=? AND s.source_id='esp-demo' LIMIT 1 FOR UPDATE",
+        [customerId]);
+      if (busy) fail(409, "PORT_BUSY", "Hãy kết thúc phiên sạc tại trụ RFID trước khi hủy liên kết.");
+      const card = await one(c, "SELECT * FROM iot_card WHERE customer_id=? FOR UPDATE", [customerId]);
+      if (!card) fail(404, "CARD_NOT_FOUND", "Tài khoản này chưa có thẻ RFID.");
+      const { cardMask, updatedAt } = cardView(card);
+      if (body?.cardMask !== cardMask || body.updatedAt !== updatedAt)
+        fail(409, "CARD_CHANGED", "Thông tin thẻ đã thay đổi. Hãy làm mới danh sách rồi thử lại.");
+      await rows(c, "DELETE FROM iot_card WHERE customer_id=?", [customerId]);
+      await ops.audit?.(c, actor.id, "RFID_CARD_UNLINKED", customerId, { cardMask }, correlationId || randomUUID());
+      await ops.smart?.notify?.(c, {
+        accountId: customerId, kind: "RFID", title: "Đã hủy liên kết thẻ RFID",
+        message: `Thẻ ${cardMask} không còn dùng được cho tài khoản của bạn.`,
+      });
+      return { status: 200, body: { customerId, unlinked: true } };
+    });
+  };
+
+  return { listCards, startPair, cancelPair, disableCard, enableCard, unlinkCard };
 }
 
 export function installRfidAdmin(app, ops) {
   const h = createRfidHandlers(ops);
+  app.post("/api/v1/admin/rfid/cards/:customerId/unlink", async (req, res) => {
+    const result = await h.unlinkCard(req.actor, req.params.customerId, req.body, req.correlationId);
+    res.status(result.status).json(result.body);
+  });
   app.get("/api/v1/admin/rfid/cards", async (req, res) =>
     res.json(await h.listCards(req.actor)),
   );

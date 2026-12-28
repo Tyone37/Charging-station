@@ -110,3 +110,31 @@ test("unknown binding authorization failures remain pending and retain the remai
     ]);
   }
 });
+
+test("flushEvents coalesces superseded undelivered non-final METER events and prunes delivered ones", async () => {
+  const file = join(
+    mkdtempSync(join(tmpdir(), "ev-compact-delivery-")),
+    "state.json",
+  );
+  const sim = new Simulator({ source: "charger-a", file });
+  sim.state.events = [
+    { body: { eventId: "m-old-1", sessionId: "s1", eventType: "METER", final: false, energyWh: "10" }, delivered: true },
+    { body: { eventId: "start-1", sessionId: "s1", eventType: "START_RESULT", outcome: "SUCCEEDED" }, delivered: true },
+    { body: { eventId: "m-new-1", sessionId: "s1", eventType: "METER", final: false, energyWh: "20" }, delivered: false },
+    { body: { eventId: "m-new-2", sessionId: "s1", eventType: "METER", final: false, energyWh: "30" }, delivered: false },
+    { body: { eventId: "m-old-s2", sessionId: "s2", eventType: "METER", final: false, energyWh: "5" }, delivered: false },
+    { body: { eventId: "m-final-s2", sessionId: "s2", eventType: "METER", final: true, energyWh: "50" }, delivered: false },
+    { body: { eventId: "handover-s2", sessionId: "s2", eventType: "HANDOVER" }, delivered: false },
+  ];
+  const sent = [];
+  await flushEvents(sim, async (body) => {
+    sent.push(body.eventId);
+    return new Response(JSON.stringify({ accepted: true }), { status: 200 });
+  });
+  assert.deepEqual(sent, ["m-new-2", "m-final-s2", "handover-s2"]);
+  const restored = new Simulator({ source: "charger-a", file });
+  assert.deepEqual(
+    restored.state.events.map((e) => e.body.eventId),
+    ["start-1", "m-final-s2", "handover-s2"],
+  );
+});

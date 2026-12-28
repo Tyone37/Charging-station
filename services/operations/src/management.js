@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { powerPlans } from "./power.js";
 import { rows, one, json, transaction } from "./db.js";
 import {
   fail,
@@ -12,12 +13,13 @@ import {
   coversOpening,
   isOpen,
 } from "./domain.js";
-export function fields(body, allowed) {
+export function fields(body, allowed, optional = []) {
+  const valid = optional.length ? [...allowed, ...optional] : allowed;
   if (
     !body ||
     typeof body !== "object" ||
     Array.isArray(body) ||
-    Object.keys(body).some((k) => !allowed.includes(k))
+    Object.keys(body).some((k) => !valid.includes(k))
   )
     fail(400, "VALIDATION_ERROR");
 }
@@ -136,6 +138,13 @@ export class Management {
     if (!g) fail(404, "NOT_FOUND");
     if (cap && !g[cap]) fail(403, "ACCESS_DENIED");
     return g;
+  }
+  async access(c, actor, stationId, cap, { allowAdmin = false } = {}) {
+    if (allowAdmin && actor.role === "ADMIN") {
+      await this.ops.station(c, stationId);
+      return { admin: true };
+    }
+    return this.grant(c, actor, stationId, cap);
   }
   admin(actor) {
     if (actor.role !== "ADMIN") fail(403, "ACCESS_DENIED");
@@ -347,10 +356,10 @@ export class Management {
       version: Number(type === "STATION" ? row.config_version : row.version),
     };
   }
-  async lockTarget(c, actor, type, id, cap) {
+  async lockTarget(c, actor, type, id, cap, opts = {}) {
     const initial = await this.target(c, type, id);
     await this.ops.station(c, initial.stationId);
-    await this.grant(c, actor, initial.stationId, cap);
+    await this.access(c, actor, initial.stationId, cap, opts);
     return this.target(c, type, id, true);
   }
   async ports(c, t) {
@@ -396,6 +405,7 @@ export class Management {
       return {
         sourceId,
         revision: String(rev.revision),
+        powerPlans: await powerPlans(c,sourceId,this.ops.now()),
         bindings: ps.map((p) => ({
           deviceId: p.device_id,
           portId: p.port_id,

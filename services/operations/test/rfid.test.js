@@ -12,7 +12,13 @@ const NOW = Date.parse("2026-12-26T16:30:00Z");
 function makePairConn({ pairRow, cardsByHash = new Map(), cardsByCustomer = new Map(), audits = [], notices = [] }) {
   return {
     query: async () => [[]],
+    beginTransaction: async () => {},
+    commit: async () => {},
+    rollback: async () => {},
+    release() {},
     execute: async (sql, args = []) => {
+      if (sql.startsWith("SELECT * FROM iot_card WHERE customer_id=?"))
+        return [[cardsByCustomer.get(args[0])].filter(Boolean)];
       if (sql.startsWith("UPDATE port SET last_signal_at")) return [{}];
       if (sql.includes("FROM charging_session s JOIN port_hold")) return [[]];
       if (sql.startsWith("SELECT service_status FROM station")) return [[{ service_status: "AVAILABLE" }]];
@@ -132,6 +138,49 @@ test("exchangeDemo tap-to-pair ASSIGN, REPLACE, and PAIR_CONFLICT while pillar i
   assert.equal(cardsByCustomer.get("cust-2").card_hash, hmac("11223344"));
   assert.equal(cardsByHash.has(hmac("AABBCCDD")), false);
   assert.equal(notices.at(-1).title, "Thẻ RFID đã được thay đổi");
+
+  const conn = makePairConn({ cardsByHash, cardsByCustomer });
+  const { unlinkCard } = createRfidHandlers({ ...ops, pool: { getConnection: async () => conn } });
+  const admin = { role: "ADMIN", id: "admin-1" };
+  const snapshot = { cardMask: "••••" + hmac("11223344").slice(-6), updatedAt: null };
+  await assert.rejects(unlinkCard({ role: "CUSTOMER" }, "cust-2", snapshot), { code: "ACCESS_DENIED" });
+  await assert.rejects(unlinkCard(admin, "cust-2", { ...snapshot, updatedAt: "stale" }), { code: "CARD_CHANGED" });
+  assert.equal(cardsByCustomer.has("cust-2"), true);
+  await unlinkCard(admin, "cust-2", snapshot);
+  assert.equal(cardsByCustomer.has("cust-2"), false);
+  assert.equal(audits.at(-1).action, "RFID_CARD_UNLINKED");
+  const pairRow = { ...pairAssign, customer_id: "cust-3", state: "WAITING" };
+  const reply = await exchangeDemo(makePairConn({ pairRow, cardsByHash, cardsByCustomer }), ops, {}, port,
+    { type: "RFID_SCAN", value: "11223344", bootId: "b1", sequence: 4 }, { fire_open: false }, false, TOKEN);
+  assert.equal(reply.scanResult, "PAIRED");
+  assert.equal(cardsByHash.get(hmac("11223344")).customer_id, "cust-3");
+
+  // Normal scans after pairing, with the reader back in service.
+  let session;
+  const reader = makePairConn({ cardsByHash, cardsByCustomer });
+  const execute = reader.execute;
+  reader.execute = async (sql, args) => {
+    if (sql.includes("FROM charging_session s JOIN port_hold")) return [session ? [session] : []];
+    if (sql.includes("FROM maintenance_job")) return [[]];
+    if (sql.includes("FROM pillar")) return [[{ service_status: "AVAILABLE" }]];
+    return execute(sql, args);
+  };
+  const starts = [];
+  const scanOps = {
+    ...ops, rfidDeadline: () => NOW + 30000,
+    lockBooking: async () => ({ station: {}, booking: { status: "CONFIRMED" } }),
+    availability: async () => ({ serviceStatus: "AVAILABLE", openNow: true }),
+    queueCommand: async (_c, s, kind) => { starts.push([s.customer_id, kind]); return "cmd1"; },
+  };
+  const scan = sequence => exchangeDemo(reader, scanOps, {}, port,
+    { type: "RFID_SCAN", value: "11223344", bootId: "b1", sequence }, { fire_open: false }, false, TOKEN);
+  assert.equal((await scan(5)).scanResult, "NO_BOOKING");
+  assert.equal(notices.at(-1).accountId, "cust-3");
+  session = { session_id: "old", customer_id: "cust-2", pending_reason: "AWAITING_RFID" };
+  assert.equal((await scan(6)).scanResult, "DENIED");
+  session = { session_id: "new", customer_id: "cust-3", pending_reason: "AWAITING_RFID", status: "START_PENDING", end_at: new Date(NOW+60000) };
+  assert.equal((await scan(7)).scanResult, "START");
+  assert.deepEqual(starts, [["cust-3", "START"]]);
 });
 
 test("exchangeDemo denies DISABLED card on RFID_SCAN", async () => {

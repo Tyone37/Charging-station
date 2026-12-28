@@ -46,3 +46,51 @@ test("battery SoC rises and charging stops at full capacity", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("changing SIM_SPEED mid-session integrates incrementally and caps energyWh at target battery", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sim-speed-"));
+  try {
+    let clock = Date.parse("2026-12-28T01:00:00Z");
+    const sim = new Simulator({
+      source: "charger-a",
+      file: join(dir, "state.json"),
+      now: () => clock,
+      speed: 1,
+    });
+    sim.command("cmd-s1", {
+      deviceId: "device-a-1",
+      portId: "port-a-1",
+      sessionId: "sess-speed-1",
+      kind: "START",
+      acceptedAt: new Date(clock).toISOString(),
+      startBefore: new Date(clock + 1800000).toISOString(),
+      stopAt: new Date(clock + 7200000).toISOString(),
+      ratedPowerW: "7200",
+    });
+    // Default battery: initial 25%, target 100%, cap 60000 Wh -> max 45000 Wh
+    clock += 60000; // 1 min at 1x -> 60 Wh
+    sim.tick();
+    assert.equal(sim.state.sessions["sess-speed-1"].energyWh, "60");
+
+    // Jump speed to 300x: next 1 second adds 300 Wh (NOT 61 * 300 = 18300 Wh!)
+    sim.speed = 300;
+    clock += 1000;
+    sim.tick();
+    assert.equal(sim.state.sessions["sess-speed-1"].energyWh, "360");
+
+    // Return speed to 1x: next 1 second adds only 1 Wh
+    sim.speed = 1;
+    clock += 1000;
+    sim.tick();
+    assert.equal(sim.state.sessions["sess-speed-1"].energyWh, "361");
+
+    // Speed up dramatically to hit full battery: energyWh must cap at 45000 Wh
+    sim.speed = 300;
+    clock += 600000;
+    sim.tick();
+    assert.equal(sim.state.sessions["sess-speed-1"].energyWh, "45000");
+    assert.equal(sim.state.sessions["sess-speed-1"].stopped, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

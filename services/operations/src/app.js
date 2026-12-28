@@ -25,6 +25,20 @@ export function createApp(
   management.workers = new Workers(ops, events, { env, fetchImpl });
   const smart = new SmartFeatures(ops);
   ops.smart = smart;
+  ops.debtCheck = async (id) => {
+    try {
+      const r = await fetchImpl((env.BILLING_URL || "http://billing:8081")+"/internal/v1/wallet/debt", {
+        headers:{"X-Internal-Key":env.INTERNAL_KEY,"X-Account-Id":id,"X-Role":"CUSTOMER"},
+        signal:AbortSignal.timeout(3000)
+      });
+      if (!r.ok) throw Error();
+      const {blocked} = await r.json();
+      if(typeof blocked !== "boolean") throw Error();
+      return blocked;
+    } catch {
+      fail(503,"BILLING_UNAVAILABLE","Chưa kiểm tra được công nợ. Vui lòng thử lại sau.");
+    }
+  };
   const keys = {
     "charger-a": env.CHARGER_A_KEY,
     "charger-b": env.CHARGER_B_KEY,
@@ -120,6 +134,10 @@ export function createApp(
       const result = await handler(req);
       res.status(result.status).json(result.body);
     });
+  get("/internal/v1/wallet-check",async r=>{
+    const [active]=await pool.execute("SELECT 1 FROM charging_session WHERE open_customer=?",[r.actor.id]);
+    return {allowed: !active.length && !await ops.unsettled(pool,r.actor.id)};
+  });
   get("/api/v1/iot/monitor",r=>ops.espMonitor(r.actor));
   get("/api/v1/iot/output/:id",r=>ops.demoOutput(r.params.id));
   const internalCaller = (r, allowed) => {
@@ -156,6 +174,87 @@ export function createApp(
   );
   get("/api/v1/operator/stations/:id/config", (r) =>
     stationConfig(management, r.actor, r.params.id),
+  );
+  get("/api/v1/admin/stations/:id/config", (r) =>
+    stationConfig(management, r.actor, r.params.id, { allowAdmin: true }),
+  );
+  for (const [path, type] of [
+    ["stations", "STATION"],
+    ["pillars", "PILLAR"],
+    ["ports", "PORT"],
+  ]) {
+    write(`/api/v1/admin/${path}/:id/update`, (r) =>
+      management.updateCatalog(
+        r.actor,
+        type,
+        r.params.id,
+        r.get("Idempotency-Key"),
+        r.body,
+        r.correlationId,
+        { allowAdmin: true },
+      ),
+    );
+    write(`/api/v1/admin/${path}/:id/activate`, (r) =>
+      management.activate(
+        r.actor,
+        type,
+        r.params.id,
+        r.get("Idempotency-Key"),
+        r.body,
+        r.correlationId,
+        { allowAdmin: true },
+      ),
+    );
+  }
+  write("/api/v1/admin/stations/:id/pillars", (r) =>
+    management.createChild(
+      r.actor,
+      "PILLAR",
+      r.params.id,
+      r.get("Idempotency-Key"),
+      r.body,
+      r.correlationId,
+      { allowAdmin: true },
+    ),
+  );
+  write("/api/v1/admin/pillars/:id/ports", (r) =>
+    management.createChild(
+      r.actor,
+      "PORT",
+      r.params.id,
+      r.get("Idempotency-Key"),
+      r.body,
+      r.correlationId,
+      { allowAdmin: true },
+    ),
+  );
+  write("/api/v1/admin/changes/preview", (r) =>
+    management.preview(
+      r.actor,
+      r.get("Idempotency-Key"),
+      r.body,
+      r.correlationId,
+      { allowAdmin: true },
+    ),
+  );
+  write("/api/v1/admin/changes/commit", (r) =>
+    management.commit(
+      r.actor,
+      r.get("Idempotency-Key"),
+      r.body,
+      r.correlationId,
+      { allowAdmin: true },
+    ),
+  );
+  write("/api/v1/admin/maintenance/:id/restore", (r) =>
+    management.restore(
+      r.actor,
+      r.params.id,
+      r.get("Idempotency-Key"),
+      r.body,
+      r.correlationId,
+      { allowAdmin: true },
+    ),
   );
   write("/api/v1/operator/stations", (r) =>
     management.createStation(
@@ -309,11 +408,18 @@ export function createApp(
   write("/api/v1/notifications/read-all", (r) =>
     smart.markAllNotificationsRead(r.actor),
   );
+  write("/api/v1/notifications/clear", (r) =>
+    smart.clearNotifications(r.actor, r.body || {}),
+  );
   write("/api/v1/notifications/:id/read", (r) =>
     smart.markNotificationRead(r.actor, r.params.id),
   );
+  write("/api/v1/notifications/:id/delete", (r) =>
+    smart.deleteNotification(r.actor, r.params.id),
+  );
+  get("/api/v1/operator/analytics/power", r=>smart.livePower(r.actor,r.query));
   get("/api/v1/operator/analytics/utilization", (r) =>
-    smart.utilizationAnalytics(r.actor),
+    smart.utilizationAnalytics(r.actor, r.query),
   );
   write("/api/v1/bookings/:id/cancel", (r) =>
     ops.cancel(
@@ -366,6 +472,9 @@ export function createApp(
       r.body || {},
       r.correlationId,
     ),
+  );
+  write("/api/v1/operator/reports/:id/delete", (r) =>
+    smart.deleteCustomerReport(r.actor, r.params.id, r.correlationId),
   );
   get("/api/v1/operator/stations", (r) => ops.operatorStations(r.actor));
   get("/api/v1/operator/stations/:id/tariffs", (r) =>

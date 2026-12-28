@@ -202,6 +202,7 @@ export class Operations {
       bookableIntervals,
       serviceStatus,
       disconnected,
+      held,
       openNow:coversOpening(iso(this.now()),iso(this.now()+1),windows),
       busyUntil: hold?.end_at ? iso(hold.end_at) : null,
       activeSessionStatus: hold?.status || null,
@@ -224,8 +225,381 @@ export class Operations {
       return bookingInterval(query.startAt, query.endAt, this.now());
     return {};
   }
+  async inspectStation(s, interval = {}, options = {}) {
+    const connectorType = options.connectorType
+      ? options.connectorType.toUpperCase()
+      : null;
+    const mode = options.mode || null;
+    const pillarRows = await rows(
+      this.pool,
+      "SELECT pillar_id, code, label, service_status FROM pillar WHERE station_id=?",
+      [s.station_id],
+    );
+    const ports = await rows(
+      this.pool,
+      "SELECT * FROM port WHERE station_id=?",
+      [s.station_id],
+    );
+    const portToPillar = new Map(ports.map((p) => [p.port_id, p.pillar_id]));
+    const fireRows = await rows(
+      this.pool,
+      "SELECT t.device_id, t.fire_open, t.payload, t.maintenance_id, p.port_id, p.pillar_id FROM iot_telemetry t JOIN port p ON p.device_id=t.device_id WHERE p.station_id=? AND t.fire_open=TRUE",
+      [s.station_id],
+    );
+    const activeJobs = await rows(
+      this.pool,
+      "SELECT job_id, target_type, target_id, mode, state, reason FROM maintenance_job WHERE station_id=? AND state IN ('DRAINING','ACTIVE')",
+      [s.station_id],
+    );
+    const openReports = await rows(
+      this.pool,
+      "SELECT report_id, pillar_id, port_id, category, description, status FROM customer_incident_report WHERE station_id=? AND status IN ('OPEN','ACKNOWLEDGED')",
+      [s.station_id],
+    );
+    const openIncidents = await rows(
+      this.pool,
+      "SELECT incident_id, port_id, session_id, kind, status, reason FROM incident WHERE station_id=? AND status IN ('OPEN','IN_PROGRESS')",
+      [s.station_id],
+    );
+    const jobById = new Map(activeJobs.map((j) => [j.job_id, j]));
+    const reportsByPillar = new Map();
+    const incidentsByPillar = new Map();
+    for (const r of openReports) {
+      const pid = r.pillar_id || portToPillar.get(r.port_id) || null;
+      if (!pid) continue;
+      if (!reportsByPillar.has(pid)) reportsByPillar.set(pid, []);
+      reportsByPillar.get(pid).push(r);
+    }
+    for (const inc of openIncidents) {
+      const pid = portToPillar.get(inc.port_id) || null;
+      if (!pid) continue;
+      if (!incidentsByPillar.has(pid)) incidentsByPillar.set(pid, []);
+      incidentsByPillar.get(pid).push(inc);
+    }
+    const faultRank = { SHORT_CIRCUIT: 1, FIRE: 2 };
+    const setFault = (current, next) => {
+      if (!next) return current;
+      if (!current || (faultRank[next.kind] || 0) > (faultRank[current.kind] || 0))
+        return next;
+      return current;
+    };
+    const parsePayload = (val) => {
+      if (!val) return {};
+      if (typeof val === "object") return val;
+      try {
+        return JSON.parse(val);
+      } catch {
+        return {};
+      }
+    };
+    const faultByPillar = new Map();
+    let stationFault = null;
+    const recordFault = (pillarId, fault) => {
+      stationFault = setFault(stationFault, fault);
+      if (pillarId) {
+        faultByPillar.set(
+          pillarId,
+          setFault(faultByPillar.get(pillarId), fault),
+        );
+      }
+    };
+    for (const f of fireRows) {
+      const payload = parsePayload(f.payload);
+      const linkedJob = f.maintenance_id ? jobById.get(f.maintenance_id) : null;
+      const isShort =
+        payload.type === "SHORT_CIRCUIT_SIMULATED" ||
+        payload.shortPending === true ||
+        /ngắn mạch/i.test(linkedJob?.reason || "");
+      recordFault(f.pillar_id || portToPillar.get(f.port_id), {
+        kind: isShort ? "SHORT_CIRCUIT" : "FIRE",
+        label: isShort ? "Sự cố ngắn mạch" : "Sự cố cháy",
+        reason:
+          linkedJob?.reason ||
+          (isShort
+            ? "Thiết bị IoT báo sự cố ngắn mạch."
+            : "Thiết bị IoT phát hiện lửa / cháy."),
+      });
+    }
+    for (const job of activeJobs) {
+      const reason = String(job.reason || "");
+      let fault = null;
+      if (/ngắn mạch/i.test(reason)) {
+        fault = {
+          kind: "SHORT_CIRCUIT",
+          label: "Sự cố ngắn mạch",
+          reason,
+        };
+      } else if (/phát hiện lửa|cháy|quá nhiệt/i.test(reason)) {
+        fault = {
+          kind: "FIRE",
+          label: "Sự cố cháy",
+          reason,
+        };
+      }
+      if (!fault) continue;
+      const pillarId =
+        job.target_type === "PILLAR"
+          ? job.target_id
+          : job.target_type === "PORT"
+            ? portToPillar.get(job.target_id)
+            : null;
+      recordFault(pillarId, fault);
+    }
+    for (const r of openReports) {
+      if (r.category !== "OVERHEAT_SPARK") continue;
+      const pillarId = r.pillar_id || portToPillar.get(r.port_id) || null;
+      recordFault(pillarId, {
+        kind: "FIRE",
+        label: "Cảnh báo quá nhiệt / tia lửa",
+        reason: r.description || "Khách hàng báo quá nhiệt / tia lửa.",
+      });
+    }
+
+    let matching = false;
+    const totalPorts = ports.length;
+    let matchedPorts = 0;
+    let availablePorts = 0;
+    let busyPorts = 0;
+    let onlinePorts = 0;
+    let maintenancePorts = 0;
+    let outOfServicePorts = 0;
+    let offlinePorts = 0;
+    const portStatuses = new Map();
+    for (const p of ports) {
+      if (connectorType && p.connector_type.toUpperCase() !== connectorType)
+        continue;
+      matchedPorts++;
+      const available = await this.availability(
+        this.pool,
+        p,
+        s,
+        interval.startAt,
+        interval.endAt,
+      );
+      portStatuses.set(p.port_id, available);
+      const isOccupiedNow = Boolean(
+        available.held || available.busyUntil || available.activeSessionStatus,
+      );
+      if (!available.disconnected) onlinePorts++;
+      if (available.serviceStatus === "MAINTENANCE") maintenancePorts++;
+      else if (available.serviceStatus === "OUT_OF_SERVICE") outOfServicePorts++;
+      else if (available.disconnected) offlinePorts++;
+      else if (isOccupiedNow) busyPorts++;
+      if (mode === "NOW") {
+        try {
+          await this.walkInWindow(this.pool, p, s);
+          matching = true;
+          availablePorts++;
+        } catch (error) {
+          if (!(error instanceof ApiError)) throw error;
+        }
+        continue;
+      }
+      if (
+        available.serviceStatus === "AVAILABLE" &&
+        !available.disconnected &&
+        (interval.startAt ? available.bookableIntervals.length : !isOccupiedNow)
+      )
+        availablePorts++;
+      if (!interval.startAt || available.bookableIntervals.length)
+        matching = true;
+    }
+
+    const pillarsSummary = {
+      total: pillarRows.length,
+      available: 0,
+      busy: 0,
+      maintenance: 0,
+      outOfService: 0,
+      fault: 0,
+      incident: 0,
+    };
+    const pillars = pillarRows.map((pl) => {
+      const pPorts = ports.filter((p) => p.pillar_id === pl.pillar_id);
+      const pAvailList = pPorts
+        .map((p) => portStatuses.get(p.port_id))
+        .filter(Boolean);
+      const pFault = faultByPillar.get(pl.pillar_id) || null;
+      const pReports = reportsByPillar.get(pl.pillar_id) || [];
+      const pIncidents = incidentsByPillar.get(pl.pillar_id) || [];
+      const busyCount = pAvailList.filter(
+        (av) =>
+          av.serviceStatus === "AVAILABLE" &&
+          !av.disconnected &&
+          (av.held || av.busyUntil || av.activeSessionStatus),
+      ).length;
+      const availCount = pAvailList.filter(
+        (av) =>
+          av.serviceStatus === "AVAILABLE" &&
+          !av.disconnected &&
+          !av.held &&
+          !av.busyUntil &&
+          !av.activeSessionStatus &&
+          (!interval.startAt || av.bookableIntervals.length),
+      ).length;
+      const hasOnlineAvail = pAvailList.some(
+        (av) => av.serviceStatus === "AVAILABLE" && !av.disconnected,
+      );
+      let plStatus;
+      if (pFault) plStatus = pFault.kind;
+      else if (s.service_status !== "AVAILABLE") plStatus = s.service_status;
+      else if (pl.service_status !== "AVAILABLE") plStatus = pl.service_status;
+      else if (
+        pAvailList.length &&
+        pAvailList.every((av) => av.serviceStatus === "MAINTENANCE")
+      )
+        plStatus = "MAINTENANCE";
+      else if (
+        pAvailList.length &&
+        pAvailList.every((av) => av.serviceStatus === "OUT_OF_SERVICE")
+      )
+        plStatus = "OUT_OF_SERVICE";
+      else if (pAvailList.length && hasOnlineAvail && availCount === 0)
+        plStatus = "BUSY";
+      else plStatus = "AVAILABLE";
+
+      if (plStatus === "FIRE" || plStatus === "SHORT_CIRCUIT")
+        pillarsSummary.fault++;
+      else if (plStatus === "MAINTENANCE") pillarsSummary.maintenance++;
+      else if (plStatus === "OUT_OF_SERVICE") pillarsSummary.outOfService++;
+      else if (plStatus === "BUSY") pillarsSummary.busy++;
+      else pillarsSummary.available++;
+
+      const hasIncident = Boolean(
+        pFault ||
+          pIncidents.length > 0 ||
+          pReports.length > 0 ||
+          plStatus === "MAINTENANCE" ||
+          plStatus === "OUT_OF_SERVICE",
+      );
+      if (hasIncident) pillarsSummary.incident++;
+
+      const incidentKind = pFault
+        ? pFault.kind
+        : pIncidents.length > 0
+          ? "INCIDENT"
+          : pReports.length > 0
+            ? "CUSTOMER_REPORT"
+            : plStatus === "MAINTENANCE"
+              ? "MAINTENANCE"
+              : plStatus === "OUT_OF_SERVICE"
+                ? "OUT_OF_SERVICE"
+                : null;
+      const incidentLabel = pFault
+        ? pFault.label
+        : pIncidents.length > 0
+          ? `${pIncidents.length} sự cố vận hành`
+          : pReports.length > 0
+            ? `${pReports.length} báo cáo từ khách`
+            : plStatus === "MAINTENANCE"
+              ? "Đang bảo trì"
+              : plStatus === "OUT_OF_SERVICE"
+                ? "Tạm ngừng"
+                : null;
+      const incidentReason =
+        pFault?.reason || pIncidents[0]?.reason || pReports[0]?.description || null;
+
+      const pillarPorts = pPorts.map((p) => {
+        const av = portStatuses.get(p.port_id);
+        let portStatus = "AVAILABLE";
+        if (pFault) portStatus = pFault.kind;
+        else if (s.service_status !== "AVAILABLE") portStatus = s.service_status;
+        else if (pl.service_status !== "AVAILABLE") portStatus = pl.service_status;
+        else if (av?.serviceStatus && av.serviceStatus !== "AVAILABLE") portStatus = av.serviceStatus;
+        else if (av?.disconnected) portStatus = "OFFLINE";
+        else if (av?.held || av?.busyUntil || av?.activeSessionStatus) portStatus = "BUSY";
+        return {
+          portId: p.port_id,
+          code: p.code || p.port_id,
+          label: p.label || p.code || p.port_id,
+          connectorType: p.connector_type || "",
+          ratedPowerW: p.rated_power_w != null ? String(p.rated_power_w) : null,
+          status: portStatus,
+          disconnected: Boolean(av?.disconnected),
+          busyUntil: av?.busyUntil || null,
+          activeSessionStatus: av?.activeSessionStatus || null,
+        };
+      });
+
+      return {
+        pillarId: pl.pillar_id,
+        code: pl.code || pl.pillar_id,
+        label: pl.label || pl.code || pl.pillar_id,
+        status: plStatus,
+        faultKind: pFault?.kind || null,
+        faultLabel: pFault?.label || null,
+        faultReason: pFault?.reason || null,
+        openReportCount: pReports.length,
+        openIncidentCount: pIncidents.length,
+        hasIncident,
+        incidentKind,
+        incidentLabel,
+        incidentReason,
+        busyCount,
+        portCount: pPorts.length,
+        availablePorts:
+          plStatus === "FIRE" ||
+          plStatus === "SHORT_CIRCUIT" ||
+          plStatus === "MAINTENANCE" ||
+          plStatus === "OUT_OF_SERVICE"
+            ? 0
+            : availCount,
+        ports: pillarPorts,
+      };
+    });
+
+    const incidentPillarCount = pillars.filter((p) => p.hasIncident).length;
+
+    let effectiveStatus = "AVAILABLE";
+    if (stationFault) effectiveStatus = stationFault.kind;
+    else if (s.service_status !== "AVAILABLE") effectiveStatus = s.service_status;
+    else if (
+      matchedPorts > 0 &&
+      maintenancePorts + outOfServicePorts === matchedPorts
+    )
+      effectiveStatus =
+        maintenancePorts > 0 ? "MAINTENANCE" : "OUT_OF_SERVICE";
+    else if (
+      pillarRows.length > 0 &&
+      pillarsSummary.available === 0 &&
+      pillarsSummary.busy === 0
+    )
+      effectiveStatus =
+        pillarsSummary.maintenance > 0 ? "MAINTENANCE" : "OUT_OF_SERVICE";
+    else if (
+      matchedPorts > 0 &&
+      maintenancePorts + outOfServicePorts + offlinePorts === matchedPorts
+    )
+      effectiveStatus = "OUT_OF_SERVICE";
+
+    return {
+      ports,
+      matching,
+      totalPorts: matchedPorts || totalPorts,
+      matchedPorts,
+      availablePorts,
+      busyPorts,
+      onlinePorts,
+      maintenancePorts,
+      outOfServicePorts,
+      offlinePorts,
+      pillars,
+      pillarsSummary,
+      faultKind: stationFault?.kind || null,
+      faultLabel: stationFault?.label || null,
+      faultReason: stationFault?.reason || null,
+      openReportCount: openReports.length,
+      openIncidentCount: openIncidents.length,
+      incidentPillarCount,
+      hasPillarIncident:
+        incidentPillarCount > 0 || openReports.length > 0 || openIncidents.length > 0,
+      effectiveStatus,
+    };
+  }
   async stations(query) {
     const interval = this.filterInterval(query),
+      includeUnavailable =
+        query.includeUnavailable === "1" || query.includeUnavailable === "true",
       lat = query.lat === undefined ? 10.7731 : Number(query.lat),
       lng = query.lng === undefined ? 106.703 : Number(query.lng),
       radius = query.radiusKm === undefined ? 50 : Number(query.radiusKm);
@@ -251,53 +625,26 @@ export class Operations {
       const distanceKm =
         6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(Math.max(0, 1 - a)));
       if (distanceKm > radius) continue;
-      const ports = await rows(
-        this.pool,
-        "SELECT * FROM port WHERE station_id=?",
-        [s.station_id],
-      );
-      let matching = false;
-      let totalPorts = ports.length;
-      let availablePorts = 0;
-      let onlinePorts = 0;
-      for (const p of ports) {
-        if (
-          query.connectorType &&
-          p.connector_type.toUpperCase() !== query.connectorType.toUpperCase()
-        )
-          continue;
-        const available = await this.availability(
-          this.pool,
-          p,
-          s,
-          interval.startAt,
-          interval.endAt,
-        );
-        if (!available.disconnected) onlinePorts++;
-        if (query.mode === "NOW") {
-          try {
-            await this.walkInWindow(this.pool, p, s);
-            matching = true; availablePorts++;
-          } catch (error) {
-            if (!(error instanceof ApiError)) throw error;
-          }
-          continue;
-        }
-        if (
-          available.serviceStatus === "AVAILABLE" &&
-          !available.disconnected &&
-          (!interval.startAt || available.bookableIntervals.length)
-        )
-          availablePorts++;
-        if (!interval.startAt || available.bookableIntervals.length)
-          matching = true;
-      }
-      if (!matching) continue;
+      const info = await this.inspectStation(s, interval, {
+        connectorType: query.connectorType,
+        mode: query.mode,
+      });
+      if (query.connectorType && info.matchedPorts === 0) continue;
+      if (!includeUnavailable && !info.matching) continue;
       result.push({
         stationId: s.station_id,
         code: s.code,
         configVersion: s.config_version,
-        serviceStatus: s.service_status,
+        serviceStatus: info.effectiveStatus,
+        stationServiceStatus: s.service_status,
+        effectiveStatus: info.effectiveStatus,
+        faultKind: info.faultKind,
+        faultLabel: info.faultLabel,
+        faultReason: info.faultReason,
+        openReportCount: info.openReportCount,
+        openIncidentCount: info.openIncidentCount,
+        incidentPillarCount: info.incidentPillarCount,
+        hasPillarIncident: info.hasPillarIncident,
         name: s.name,
         address: s.address,
         imageUrl: s.image_url || null,
@@ -307,11 +654,17 @@ export class Operations {
         currentPriceVndPerKwh: (
           await this.currentTariff(this.pool, s.station_id)
         ).priceVndPerKwh,
-        connectorTypes: [...new Set(ports.map((p) => p.connector_type))],
-        hasHardwareDemo: ports.some((p) => p.source_id === "esp-demo"),
-        totalPorts,
-        availablePorts,
-        onlinePorts,
+        connectorTypes: [...new Set(info.ports.map((p) => p.connector_type))],
+        hasHardwareDemo: info.ports.some((p) => p.source_id === "esp-demo"),
+        totalPorts: info.totalPorts,
+        availablePorts: info.availablePorts,
+        busyPorts: info.busyPorts,
+        onlinePorts: info.onlinePorts,
+        maintenancePorts: info.maintenancePorts,
+        outOfServicePorts: info.outOfServicePorts,
+        offlinePorts: info.offlinePorts,
+        pillars: info.pillars,
+        pillarsSummary: info.pillarsSummary,
       });
     }
     result.sort(
@@ -567,6 +920,27 @@ export class Operations {
         handoverMinutes: 5, minimumMinutes: 10 };
     });
   }
+  async unsettled(c, customerId) {
+    const row = await one(c,
+      "SELECT 1 FROM charging_session s JOIN outbox o ON o.aggregate_id=s.session_id WHERE s.customer_id=? AND o.kind='SessionFinalized.v1' AND o.status<>'DELIVERED' LIMIT 1",
+      [customerId]);
+    return !!row;
+  }
+  async requireSettled(c, customerId) {
+    if (!this.debtCheck) return;
+    if (await this.unsettled(c, customerId))
+      fail(409,"INVOICE_PENDING","Phiên trước đang được lập hóa đơn. Vui lòng thử lại sau.");
+    if (await this.debtCheck(customerId))
+      fail(409,"PAYMENT_REQUIRED","Bạn còn hóa đơn chưa thanh toán. Mở Ví của tôi để thanh toán trước lượt tiếp theo.");
+  }
+  async checkCustomerSlots(c, customerId, slots, excludeBooking = "") {
+    // Use the actual reserved slots, including the walk-in handover window.
+    if (await one(c,
+      "SELECT 1 FROM booking_slot WHERE customer_id=? AND slot_start BETWEEN ? AND ? AND booking_id<>? LIMIT 1",
+      [customerId, sqlTime(slots[0]), sqlTime(slots.at(-1)), excludeBooking]))
+      fail(409, "CUSTOMER_SLOT_CONFLICT",
+        "Bạn đã có lượt đặt trong khung giờ này. Vui lòng chọn khung giờ khác.");
+  }
   async createBooking(actor, key, body, correlationId) {
     this.customer(actor);
     identifier(body.portId);
@@ -604,6 +978,8 @@ export class Operations {
             )
           )
             fail(409, "ACTIVE_SESSION", "Bạn còn phiên chưa kết thúc.");
+          await this.requireSettled(c, actor.id);
+          await this.checkCustomerSlots(c, actor.id, interval.slots);
           const a = await this.availability(
             c,
             p,
@@ -651,8 +1027,10 @@ export class Operations {
                 [p.port_id, actor.id, sqlTime(slot), id],
               );
           } catch (e) {
-            if (e.code === "ER_DUP_ENTRY")
-              fail(409, "SLOT_CONFLICT", "Khách hoặc cổng đã có lịch trùng.");
+            if (e.code === "ER_DUP_ENTRY") {
+              await this.checkCustomerSlots(c, actor.id, interval.slots, id);
+              fail(409, "SLOT_CONFLICT", "Cổng đã có lịch trùng.");
+            }
             throw e;
           }
           await this.audit(
@@ -1014,6 +1392,7 @@ export class Operations {
       return this.receipt(c, actor, "START", id, key, body, async () => {
         const at = this.now();
         if (b.status !== "CONFIRMED") fail(409, "BOOKING_NOT_STARTABLE");
+        await this.requireSettled(c, b.customer_id);
         const early = new Date(b.start_at).getTime() - at;
         let shifted = null;
         if (early > 0) {
@@ -1317,13 +1696,36 @@ export class Operations {
       [actor.id],
     );
     const items = [];
-    for (const s of data)
+    for (const s of data) {
+      const info = await this.inspectStation(s);
       items.push({
         stationId: s.station_id,
         code: s.code,
         configVersion: s.config_version,
         serviceStatus: s.service_status,
+        effectiveStatus: info.effectiveStatus,
+        faultKind: info.faultKind,
+        faultLabel: info.faultLabel,
+        faultReason: info.faultReason,
+        openReportCount: info.openReportCount,
+        openIncidentCount: info.openIncidentCount,
+        incidentPillarCount: info.incidentPillarCount,
+        hasPillarIncident: info.hasPillarIncident,
         name: s.name,
+        address: s.address,
+        latitude: Number(s.latitude),
+        longitude: Number(s.longitude),
+        imageUrl: s.image_url || null,
+        totalPorts: info.totalPorts,
+        availablePorts: info.availablePorts,
+        busyPorts: info.busyPorts,
+        onlinePorts: info.onlinePorts,
+        maintenancePorts: info.maintenancePorts,
+        outOfServicePorts: info.outOfServicePorts,
+        offlinePorts: info.offlinePorts,
+        pillarsSummary: info.pillarsSummary,
+        pillars: info.pillars,
+        connectorTypes: [...new Set(info.ports.map((p) => p.connector_type))],
         canResolveSession: Boolean(s.can_resolve_session),
         canVerifyPayment: Boolean(s.can_verify_payment),
         grantVersion: s.grant_version,
@@ -1341,6 +1743,7 @@ export class Operations {
         tariffRevision: s.tariff_revision,
         ...(await this.currentTariff(this.pool, s.station_id)),
       });
+    }
     return { items };
   }
   async tariffHistory(actor, id) {

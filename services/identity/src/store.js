@@ -62,6 +62,10 @@ export async function createStore(env = process.env) {
     const dummyHash = await hashPassword("unusable-random-demo-credential");
     return {
       ...administrativeStore(pool, env),
+      async identifierFor(accountId) {
+        const [[row]] = await pool.execute("SELECT identifier FROM accounts WHERE account_id=? AND active=TRUE",[accountId]);
+        return row?.identifier;
+      },
       async authenticate(identifier, password, verify) {
         const connection = await pool.getConnection();
         try {
