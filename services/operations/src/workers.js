@@ -8,6 +8,7 @@ export class Workers {
     this.events = events;
     this.pool = ops.pool;
     this.env = env;
+    if (ops.management) ops.management.workers = this;
     this.fetch = fetchImpl;
     this.instanceId = env.INSTANCE_ID || `operations-${randomUUID()}`;
     this.registry = (env.REGISTRY_URL || "http://registry:8082").replace(
@@ -112,8 +113,7 @@ export class Workers {
       method,
       ...(payload ? { body: JSON.stringify(payload) } : {}),
     });
-    if (response.status === 404) return null;
-    if (!response.ok)
+    if (!response.ok && response.status !== 404)
       throw new Error(`Charger ${method} HTTP ${response.status}`);
     const raw = Buffer.from(await response.arrayBuffer()),
       headers = Object.fromEntries(response.headers.entries());
@@ -126,6 +126,7 @@ export class Workers {
       this.ops.now(),
     );
     if (actual !== source) throw new Error("Charger response source mismatch");
+    if (response.status === 404) return null;
     return JSON.parse(raw.toString("utf8"));
   }
   async deliverCommand(item) {
@@ -242,7 +243,17 @@ export class Workers {
       if (!item) return;
       try {
         if (item.kind === "COMMAND") await this.deliverCommand(item);
-        else await this.deliverFinalized(item);
+        else if (item.kind === "EXTEND") {
+          const {sourceId, command} = item.payload;
+          if (Date.parse(command.stopAt) <= this.ops.now()) {
+            await this.complete(item,"DELIVERED","Extension expired");
+            continue;
+          }
+          const ack = await this.chargerRequest(sourceId,item.aggregate_id,"PUT",command);
+          if (!ack || ack.commandId !== item.aggregate_id || !(Date.parse(ack.stopAt) >= Date.parse(command.stopAt)))
+            throw new Error("Deadline not acknowledged");
+          await this.complete(item,"DELIVERED");
+        } else await this.deliverFinalized(item);
       } catch (error) {
         await this.complete(
           item,
@@ -260,12 +271,30 @@ export class Workers {
     );
     for (const candidate of sessions)
       await transaction(this.pool, async (c) => {
-        const { session: s } = await this.ops.lockSession(
+        const { session: s, port } = await this.ops.lockSession(
           c,
           candidate.session_id,
         );
         if (!isOpen(s.status)) return;
         const now = this.ops.now();
+        // Recover pre-existing alarms and late START confirmations. A planned
+        // DRAINING maintenance job alone must never interrupt charging.
+        if (s.started_at && !s.stopped_at && s.status==="CHARGING" && port) {
+          const alarm=await one(c,`SELECT j.job_id FROM iot_telemetry t
+            JOIN maintenance_job j ON j.job_id=t.maintenance_id
+            WHERE t.fire_open=TRUE AND j.state IN ('ACTIVE','OUT_OF_SERVICE')
+              AND j.station_id=? AND ((j.target_type='PILLAR' AND j.target_id=?)
+                OR (j.target_type='PORT' AND j.target_id=?)) LIMIT 1`,
+            [s.station_id,port.pillar_id,s.port_id]);
+          if(alarm) {
+            await this.ops.queueCommand(c,s,"STOP","DEVICE_FAULT");
+            return;
+          }
+        }
+        if(s.pending_reason==="AWAITING_RFID"){
+          if(now>=this.ops.rfidDeadline(s))await this.ops.failCardWait(c,s);
+          return;
+        }
         if (
           s.started_at &&
           now >= new Date(s.end_at).getTime() &&
@@ -274,12 +303,13 @@ export class Workers {
           await this.ops.queueCommand(c, s, "STOP", "BOOKING_ENDED");
         if (
           !s.started_at &&
+          s.pending_reason !== "AWAITING_START_PROOF" &&
           now - new Date(s.accepted_at).getTime() >
-            Number(this.env.COMMAND_WAIT_MS || 10000)
+            (s.source_id==="esp-demo" ? 40000 : Number(this.env.COMMAND_WAIT_MS || 10000))
         )
           await rows(
             c,
-            "UPDATE charging_session SET status='VERIFY_PENDING',pending_reason='AWAITING_START_PROOF' WHERE session_id=?",
+            "UPDATE charging_session SET version=version+1,status='VERIFY_PENDING',pending_reason='AWAITING_START_PROOF' WHERE session_id=?",
             [s.session_id],
           );
         if (s.started_at && s.status === "STOP_PENDING") {
@@ -291,19 +321,47 @@ export class Workers {
           if (
             command &&
             now - new Date(command.created_at).getTime() >
-              Number(this.env.COMMAND_WAIT_MS || 10000)
+              (s.source_id==="esp-demo" ? 40000 : Number(this.env.COMMAND_WAIT_MS || 10000))
           )
             await rows(
               c,
-              "UPDATE charging_session SET status='VERIFY_PENDING',pending_reason='AWAITING_STOP_PROOF' WHERE session_id=?",
+              "UPDATE charging_session SET version=version+1,status='VERIFY_PENDING',pending_reason='AWAITING_STOP_PROOF' WHERE session_id=?",
               [s.session_id],
             );
         }
+        if (this.ops.management) {
+          const current = await one(
+            c,
+            "SELECT * FROM charging_session WHERE session_id=?",
+            [s.session_id],
+          );
+          if (
+            current.status === "VERIFY_PENDING" &&
+            !current.needs_review &&
+            current.pending_reason
+          )
+            await this.ops.management.ensureIssue(
+              c,
+              current,
+              current.pending_reason,
+              "MISSING_PROOF",
+              current.pending_reason,
+              true,
+              true,
+            );
+        }
       });
+    const now = this.ops.now();
+    const noShowRemindMs = Number(
+      this.env.NO_SHOW_REMIND_MS || 15 * 60 * 1000,
+    );
+    const noShowRevokeMs = Number(
+      this.env.NO_SHOW_REVOKE_MS || 25 * 60 * 1000,
+    );
     const bookings = await rows(
       this.pool,
-      "SELECT booking_id FROM booking WHERE status='CONFIRMED' AND end_at<=? ORDER BY end_at LIMIT 200",
-      [sqlTime(this.ops.now())],
+      "SELECT booking_id FROM booking WHERE status='CONFIRMED' AND (end_at<=? OR (booking_mode!='NOW' AND start_at<=?)) ORDER BY start_at LIMIT 200",
+      [sqlTime(now), sqlTime(now - noShowRemindMs)],
     );
     for (const candidate of bookings)
       await transaction(this.pool, async (c) => {
@@ -311,26 +369,95 @@ export class Workers {
           c,
           candidate.booking_id,
         );
-        if (
-          b.status !== "CONFIRMED" ||
-          new Date(b.end_at).getTime() > this.ops.now()
-        )
-          return;
+        if (b.status !== "CONFIRMED") return;
         const uncertain = await one(
           c,
           "SELECT 1 FROM charging_session WHERE booking_id=? AND (open_customer IS NOT NULL OR started_at IS NOT NULL)",
           [b.booking_id],
         );
         if (uncertain) return;
-        await rows(
-          c,
-          "UPDATE booking SET status='EXPIRED' WHERE booking_id=?",
-          [b.booking_id],
-        );
-        await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [
-          b.booking_id,
-        ]);
-        await this.ops.audit(c, "operations", "BOOKING_EXPIRED", b.booking_id);
+        const at = this.ops.now();
+        const startMs = new Date(b.start_at).getTime();
+        const endMs = new Date(b.end_at).getTime();
+        if (at >= endMs) {
+          await rows(
+            c,
+            "UPDATE booking SET version=version+1,status='EXPIRED' WHERE booking_id=?",
+            [b.booking_id],
+          );
+          await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [
+            b.booking_id,
+          ]);
+          await this.ops.audit(c, "operations", "BOOKING_EXPIRED", b.booking_id);
+          return;
+        }
+        if (b.booking_mode === "NOW") return;
+        if (at >= startMs + noShowRevokeMs) {
+          await rows(
+            c,
+            "UPDATE booking SET version=version+1,status='EXPIRED' WHERE booking_id=?",
+            [b.booking_id],
+          );
+          await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [
+            b.booking_id,
+          ]);
+          if (this.ops.smart) {
+            const totalMin = Math.round(noShowRevokeMs / 60000);
+            await this.ops.smart.notify(c, {
+              accountId: b.customer_id,
+              kind: "BOOKING_NO_SHOW_REVOKED",
+              severity: "WARNING",
+              title: "Đã thu hồi cổng do không đến nhận lịch",
+              message: `Lượt đặt ${b.booking_code} tại ${b.station_label} (${b.port_label}) đã bị hủy và thu hồi cổng vì quá ${totalMin} phút kể từ giờ đặt mà chưa bắt đầu sạc.`,
+              bookingId: b.booking_id,
+              stationId: b.station_id,
+            });
+            await this.ops.smart.promoteNextWaitlist(
+              c,
+              b.station_id,
+              b.start_at,
+              b.end_at,
+            );
+          }
+          await this.ops.audit(
+            c,
+            "operations",
+            "BOOKING_EXPIRED",
+            b.booking_id,
+            { reason: "NO_SHOW_REVOKED", elapsedMinutes: Math.round(noShowRevokeMs / 60000) },
+          );
+          return;
+        }
+        if (at >= startMs + noShowRemindMs && this.ops.smart) {
+          const reminded = await one(
+            c,
+            "SELECT 1 FROM user_notification WHERE booking_id=? AND kind='BOOKING_NO_SHOW_REMINDER' LIMIT 1",
+            [b.booking_id],
+          );
+          if (!reminded) {
+            const remindMin = Math.round(noShowRemindMs / 60000);
+            const remainMin = Math.max(
+              1,
+              Math.round((noShowRevokeMs - noShowRemindMs) / 60000),
+            );
+            await this.ops.smart.notify(c, {
+              accountId: b.customer_id,
+              kind: "BOOKING_NO_SHOW_REMINDER",
+              severity: "WARNING",
+              title: "Nhắc nhở nhận cổng sạc (lần 1)",
+              message: `Đã quá ${remindMin} phút kể từ giờ đặt (${b.booking_code}) tại ${b.station_label} (${b.port_label}). Vui lòng đến nhận cổng trong ${remainMin} phút tới, nếu không hệ thống sẽ tự thu hồi cổng và hủy lịch.`,
+              bookingId: b.booking_id,
+              stationId: b.station_id,
+            });
+            await this.ops.audit(
+              c,
+              "operations",
+              "BOOKING_NO_SHOW_REMINDER",
+              b.booking_id,
+              { elapsedMinutes: remindMin },
+            );
+          }
+        }
       });
   }
   log(error, worker) {
@@ -344,6 +471,10 @@ export class Workers {
       if (!this.running) return;
       try {
         await this.deadlines();
+        if (this.ops.management) {
+          await this.ops.management.sweep();
+          await this.ops.management.drain();
+        }
         await this.deliver();
       } catch (error) {
         this.log(error, "delivery");

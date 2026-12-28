@@ -1,0 +1,163 @@
+.my-rfid-layout,.my-rfid-gallery,.my-rfid-actions,.my-rfid-actions form {display:grid;gap:14px}
+.my-rfid-layout {grid-template-columns:minmax(320px, 38%) minmax(0,1fr);align-items:start;margin-top:20px;gap:22px}
+.my-rfid-box {background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:clamp(16px,2vw,28px);text-align:center}
+.my-rfid-box h2,.my-rfid-box h3 {margin:12px 0}
+.my-rfid-gallery {grid-template-columns:repeat(2,minmax(0,1fr));margin-top:20px}
+.my-rfid-face {position:relative;overflow:hidden;isolation:isolate;aspect-ratio: .63;width:min(100%,298px);border-radius:19px;margin:0 auto 18px;box-shadow:0 12px 26px #14353326;color:white;background:#15302e;text-align:left}
+.my-rfid-face img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 22%;z-index:-2}
+.my-rfid-face.is-blurred img {filter:blur(7px);opacity:.55}
+.my-rfid-face:after {content:"";position:absolute;inset:0;background:linear-gradient(#00161991,transparent 23%,transparent 62%,#001619c9);z-index:-1}
+.my-rfid-face div {display:flex;justify-content:space-between;padding:8%}
+.my-rfid-face b {position:absolute;bottom:7%;left:8%;letter-spacing:.14em}
+.my-rfid-choice {display:flex;gap:13px;align-items:center;padding:12px;border:2px solid var(--line);border-radius:17px;background:var(--surface);color:var(--ink);text-align:left;cursor:pointer;font:inherit}
+.my-rfid-choice[aria-pressed=true] {border-color:var(--forest);background:var(--leaf)}
+.my-rfid-choice img {width:31%;border-radius:10px;aspect-ratio:.61;object-fit:cover;object-position:50% 20%}
+.my-rfid-choice small,.my-rfid-choice b {display:block;font-size:.79rem;line-height:1.45;margin-top:6px;color:var(--muted)}
+.my-rfid-choice b {color:var(--forest)}
+.tabs .nav-art.art-mycard {background:url("./assets/card-contactless.svg") center/contain no-repeat;filter:drop-shadow(0 3px 3px #002d3925)}
+.my-rfid-preview {padding:0 0 24px;overflow:hidden}
+.my-rfid-preview h3 {margin:20px auto 10px}
+.my-rfid-actions {padding:0 22px}
+.my-rfid-actions p {margin:0}
+.my-rfid-stage {position:relative;isolation:isolate;padding:32px 12%;overflow:hidden;border-bottom:1px solid var(--line)}
+body:has(> .rfid-scenery) {isolation:isolate}
+.rfid-scenery {
+  position:fixed;inset:0;overflow:hidden;z-index:-1;pointer-events:none;
+  opacity:0;visibility:hidden;
+}
+body:has(#app-view:not([hidden]) #mycard-panel:not([hidden]) .my-rfid-stage) .rfid-scenery {
+  opacity:.43;visibility:visible;
+}
+/* Blur a smaller texture, then scale the composited result to fill the viewport. */
+.rfid-scenery img {
+  position:absolute;left:30%;top:30%;width:40%;height:40%;max-width:none;
+  object-fit:cover;object-position:center 26%;filter:blur(13px) saturate(1.16);
+  scale:3.1;
+}
+.my-rfid-box {background:color-mix(in srgb,var(--surface) 86%,transparent)}
+.my-rfid-preview {background:color-mix(in srgb,var(--surface) 68%,transparent)}
+@property --drift-x {syntax:"<number>";inherits:false;initial-value:0}
+@property --drift-y {syntax:"<number>";inherits:false;initial-value:0}
+@property --pointer-x {syntax:"<number>";inherits:false;initial-value:0}
+@property --pointer-y {syntax:"<number>";inherits:false;initial-value:0}
+@property --follow {syntax:"<number>";inherits:false;initial-value:0}
+@keyframes card-drift {
+  0%,100% {--drift-x:-.82;--drift-y:-.82}
+  25% {--drift-x:.82;--drift-y:-.82}
+  50% {--drift-x:.82;--drift-y:.82}
+  75% {--drift-x:-.82;--drift-y:.82}
+}
+.my-rfid-face {
+  margin:0 auto;cursor:grab;touch-action:pan-y;user-select:none;
+  --x:calc(var(--drift-x)*(1 - var(--follow)) + var(--pointer-x)*var(--follow));
+  --y:calc(var(--drift-y)*(1 - var(--follow)) + var(--pointer-y)*var(--follow));
+  --sheen:calc(var(--x)*26% + var(--y)*14%);
+  transform:perspective(820px) rotateX(calc(var(--y)*9deg)) rotateY(calc(var(--x)*-9deg));
+  transition:--follow .85s ease-in-out,--pointer-x .12s ease-out,--pointer-y .12s ease-out;
+  box-shadow:inset 0 0 0 1px #ffffff7a,0 2px 0 #062f3980,0 13px 24px -8px #001a2980,0 24px 44px -15px #001a294a;
+}
+.my-rfid-face * {pointer-events:none}
+.my-rfid-face:active {cursor:grabbing}
+.my-rfid-face.tracking {--follow:1;transition-duration:.24s,.1s,.1s}
+.my-rfid-face::before {
+  content:"";position:absolute;inset:-15% -65%;pointer-events:none;
+  background:linear-gradient(116deg,transparent 38%,#92eaff0a 44%,#fff6d71c 48%,
+    transparent 50%,#c4faff10 51%,transparent 57%);
+  transform:translateX(var(--sheen));mix-blend-mode:screen;
+}
+.my-rfid-face b,.my-rfid-face div {text-shadow:0 1px 4px #001b30aa}
+.my-rfid-face small {display:inline-flex;align-items:center;gap:.3em;letter-spacing:.1em;font-weight:700}
+.my-rfid-face small::after {
+  content:"";width:1.12em;height:1.35em;
+  background:url("./assets/rfid-waves.svg") center/contain no-repeat;
+  filter:drop-shadow(0 1px 2px #001b3066);
+}
+.my-rfid-choice {transition:transform .2s,border-color .2s,box-shadow .2s}
+.my-rfid-choice:hover {transform:translateY(-3px);border-color:var(--forest);box-shadow:0 8px 18px #00363012}
+.my-rfid-choice[aria-pressed=true] {box-shadow:0 5px 18px #008a731a}
+.my-rfid-choice b {color:var(--forest)}
+.my-rfid-choice img {box-shadow:0 4px 9px #00282f20}
+.scan-preview {width:100%}
+.card-wait .my-rfid-face,.rfid-pair-box .my-rfid-face {width:min(85%,225px,26vh);margin:10px auto;font-size:clamp(11px,1.55vh,15px);border-radius:15px}
+.rfid-requests:not(:empty) {display:grid;gap:12px;margin:18px 0 24px}
+.rfid-requests h3 {margin:0}
+.rfid-request {display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 20px;border:1px solid var(--line);border-radius:18px;background:var(--surface);overflow-wrap:anywhere}
+.rfid-request small {display:block;margin-top:5px;color:var(--muted)}
+@keyframes card-pop {
+  0% {transform:perspective(820px) translateY(26px) scale(.62) rotateY(-74deg) rotateZ(-9deg)}
+  48% {transform:perspective(820px) translateY(-5px) scale(1.055) rotateY(10deg) rotateZ(2deg)}
+  76% {transform:perspective(820px) translateY(1px) scale(.996) rotateY(-1.5deg) rotateZ(-.3deg)}
+  100% {transform:perspective(820px) translateY(0) scale(1) rotateY(0deg) rotateZ(0deg)}
+}
+@keyframes card-glint {
+  from {transform:translateX(-52%);opacity:0}
+  42% {opacity:1}
+  70% {transform:translateX(52%);opacity:0}
+  71% {transform:translateX(var(--sheen));opacity:0}
+  to {transform:translateX(var(--sheen));opacity:1}
+}
+@keyframes swatch-pop {
+  0% {transform:scale(.82) rotate(-6deg)}
+  48% {transform:scale(1.1) rotate(3deg)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .my-rfid-face {animation:card-drift 16s ease-in-out infinite}
+  .reveal .card-motion {animation:card-pop 1s cubic-bezier(.25,.72,.28,1)}
+  .reveal .my-rfid-face::before {
+    animation:card-glint 1.12s ease-in-out;
+  }
+  .picked img {animation:swatch-pop .58s ease-out}
+}
+@media(prefers-reduced-motion:reduce){.my-rfid-choice,.my-rfid-face {transition:none;transform:none}}
+@media(max-width:1080px){.my-rfid-gallery{grid-template-columns:1fr}}
+@media(max-width:730px){.my-rfid-layout{grid-template-columns:1fr}.my-rfid-stage{padding-block:24px}.rfid-request .button{width:100%}}
+.my-rfid-face.card-flight {position:fixed;z-index:9999;pointer-events:none;animation:none;transition:none;margin:0}
+@keyframes card-deal {
+  0% {opacity:0;transform:perspective(900px) translateY(120px) rotateY(-88deg) rotateZ(-24deg) scale(.42)}
+  36% {opacity:1}
+  50% {transform:perspective(900px) translateY(-6px) rotateY(17deg) rotateZ(4deg) scale(1.055)}
+  75% {transform:perspective(900px) rotateY(-3deg) rotateZ(-1deg) scale(.99)}
+}
+@keyframes gallery-deal {
+  from {opacity:0;transform:perspective(700px) translateY(42px) rotateX(-24deg) scale(.86)}
+}
+@media(prefers-reduced-motion:no-preference){
+  .rfid-scenery {transition:opacity .6s ease,visibility .6s}
+  .arriving .card-motion {animation:card-deal 1.08s cubic-bezier(.32,.05,.28,1)}
+  .arriving .my-rfid-face::before {animation:card-glint .8s .2s ease-in-out}
+  .arriving .my-rfid-choice {animation:gallery-deal .54s cubic-bezier(.15,.8,.24,1) backwards}
+  .arriving .my-rfid-choice:nth-child(2) {animation-delay:65ms}
+  .arriving .my-rfid-choice:nth-child(3) {animation-delay:130ms}
+  .arriving .my-rfid-choice:nth-child(4) {animation-delay:195ms}
+  .arriving .my-rfid-choice:nth-child(5) {animation-delay:260ms}
+  .arriving .my-rfid-choice:nth-child(6) {animation-delay:325ms}
+}
+#detail-dialog:has(.card-wait) #dialog-content {padding:clamp(10px,2vh,20px)}
+.card-wait {
+  display:grid;grid-template-columns:40% minmax(0,1fr);gap:18px;
+  padding:clamp(14px,3vh,28px) 18px;align-items:center;
+}
+.card-wait .my-rfid-face {width:min(90%,210px,31dvh);margin:0 auto}
+.scan-info {display:grid;justify-items:center;gap:10px;overflow-wrap:anywhere}
+.scan-info > div:empty {display:none}
+.scan-info .card-countdown {font-size:clamp(1.45rem,4vh,2rem);margin:0;padding:6px 20px}
+.scan-info .card-wait-actions {margin-top:2px}
+.scan-info .session-refresh-error {margin:0;padding:8px;font-size:.82rem}
+@media(max-width:580px) and (min-height:540px) {
+  .card-wait {grid-template-columns:1fr;gap:12px;padding:14px}
+  .card-wait .my-rfid-face {width:clamp(98px,21dvh,160px);font-size:11px}
+  .scan-info {gap:6px}
+}
+@media(max-height:650px) {
+  #detail-dialog:has(.card-wait) .dialog-header {padding:6px 14px}
+  .scan-info {gap:5px;font-size:.87rem}
+  .scan-info .card-countdown {font-size:1.25rem;padding:3px 16px}
+  .card-wait {padding:10px;gap:10px}
+  .card-wait .my-rfid-face {width:min(85%,25dvh)}
+}
+@media(max-width:580px) and (max-height:650px) {
+  #detail-dialog:has(.card-wait) #dialog-content {padding:6px}
+  .card-wait {gap:6px;padding:8px}
+  .card-wait .my-rfid-face {width:18dvh;font-size:10px}
+  .scan-info .hint {font-size:.75rem;line-height:1.3}
+}

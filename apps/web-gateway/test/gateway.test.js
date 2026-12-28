@@ -136,6 +136,39 @@ test("unknown and internal routes are unavailable publicly; revoked logout clear
   assert.equal(response.status, 204);
   assert.match(response.headers.get("set-cookie"), /Max-Age=0/);
 });
+test("booking detail reflects Billing availability and preserves booking status", async (t) => {
+  let billing;
+  const { call } = await fixture(t, (service) => {
+    if (service === "billing") return billing;
+    if (service === "operations")
+      return {
+        status: 200,
+        body: {
+          bookingId: "b1",
+          stationId: "s1",
+          sessionId: "session",
+          status: "IN_USE",
+          sessionStatus: "COMPLETED",
+          finalizedAt: "2026-12-01T01:00:00Z",
+        },
+      };
+  });
+  for (const [result, expected] of [
+    [{ status: 503 }, "TEMP_UNAVAILABLE"],
+    [{ status: 200, body: { invoice: null } }, "PENDING_CREATION"],
+    [{ status: 200, body: { invoice: { status: "PAID" } } }, "AVAILABLE"],
+  ]) {
+    billing = result;
+    const response = await call("/api/v1/bookings/b1", {
+      headers: { Cookie: "ev_session=private-token" },
+    });
+    const body = await response.json();
+    assert.equal(body.invoiceState, expected);
+    assert.equal(body.status, "IN_USE");
+    assert.equal(body.invoice, undefined);
+  }
+});
+
 test("invoice lookup verifies Operations ownership before looking up any Billing data", async (t) => {
   const { call, calls } = await fixture(t, (service, path) =>
     service === "operations" && path.includes("/sessions/")
@@ -175,6 +208,8 @@ test("unfinalized sessions do not request invoices even when their status is ter
 });
 test("operator aggregate uses Operations-authorized links and keeps Operations data when Billing is down", async (t) => {
   const { call, calls } = await fixture(t, (service, path) => {
+    if (path.endsWith("/sessions/validate"))
+      return { status: 200, body: { accountId: "manager", role: "MANAGER" } };
     if (
       service === "operations" &&
       path.startsWith("/internal/v1/operator/sales/")
@@ -209,4 +244,11 @@ test("operator aggregate uses Operations-authorized links and keeps Operations d
     /bookingId=booking-allowed&stationId=station-allowed/,
   );
   assert.equal(billing.path.includes("forged"), false);
+});
+
+test("reverse-geocode validates coordinate ranges and ip-locate is removed", async (t) => {
+  const { call } = await fixture(t);
+  assert.equal((await call("/reverse-geocode?lat=999&lng=109")).status, 400);
+  assert.equal((await call("/reverse-geocode?lat=13.75&lng=-200")).status, 400);
+  assert.equal((await call("/ip-locate")).status, 404);
 });

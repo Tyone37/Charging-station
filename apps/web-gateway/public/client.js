@@ -1,7 +1,8 @@
 export async function withBusyButton(el, action, onError) {
   if (el.disabled) return;
-  const old = el.textContent;
+  const children = [...el.childNodes];
   el.disabled = true;
+  el.setAttribute("aria-busy", "true");
   el.textContent = "Đang xử lý…";
   try {
     await action();
@@ -10,8 +11,9 @@ export async function withBusyButton(el, action, onError) {
   } finally {
     if (el.isConnected) {
       el.disabled = false;
-      el.textContent = old;
+      el.replaceChildren(...children);
     }
+    el.removeAttribute("aria-busy");
   }
 }
 
@@ -46,16 +48,31 @@ export function createApiClient({
       signal: AbortSignal.timeout(12000),
     };
     let storageKey;
+    let persistIntent = true;
     if (method !== "GET") {
       headers["Content-Type"] = "application/json";
       if (user?.csrfToken) headers["X-CSRF-Token"] = user.csrfToken;
       request.body = JSON.stringify(options.body || {});
       if (!path.startsWith("/auth/")) {
-        storageKey = `ev-action:${user?.accountId}:${method}:${path}:${request.body}`;
+        // Credential-bearing account creation must never put a password in
+        // sessionStorage keys. An ambiguous request can retry within this page;
+        // after reload UNIQUE identifier still prevents a second account.
+        persistIntent =
+          options.body?.password === undefined &&
+          !path.endsWith("/rating") &&
+          !path.startsWith("/wallet/security") &&
+          !path.includes("/upload-image");
+        if (path.startsWith("/wallet/")) {
+          const {pin,newPin,password,...intent} = options.body || {};
+          storageKey = "wallet:"+user?.accountId+":"+path+":"+JSON.stringify(intent);
+        }
+        storageKey ??= `ev-action:${user?.accountId}:${method}:${path}:${request.body}`;
         headers["Idempotency-Key"] =
-          read(storageKey) || pending.get(storageKey) || randomUUID();
+          (persistIntent ? read(storageKey) : null) ||
+          pending.get(storageKey) ||
+          randomUUID();
         pending.set(storageKey, headers["Idempotency-Key"]);
-        write(storageKey, headers["Idempotency-Key"]);
+        if (persistIntent) write(storageKey, headers["Idempotency-Key"]);
       }
     }
     let response;
@@ -79,7 +96,7 @@ export function createApiClient({
       throw error;
     }
     if (storageKey && response.status < 500) {
-      write(storageKey, null);
+      if (persistIntent) write(storageKey, null);
       pending.delete(storageKey);
     }
     if (!response.ok) {
@@ -88,7 +105,15 @@ export function createApiClient({
         body,
         { status: response.status },
       );
-      if (response.status === 401 && path !== "/auth/login") onSessionExpired();
+      if (
+        response.status === 401 &&
+        path !== "/auth/login" &&
+        path !== "/auth/register" &&
+        path !== "/auth/me" &&
+        getUser?.()
+      ) {
+        onSessionExpired();
+      }
       throw error;
     }
     return body;

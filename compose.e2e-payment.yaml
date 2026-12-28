@@ -1,0 +1,10 @@
+# Disposable CI stack only. Never pass merchant credentials to the fixture.
+services:
+  gateway:
+    environment:
+      PAYMENT_SERVICE: ""
+  payment:
+    command: ["node", "src/server.js"]
+    environment:
+      STRIPE_SECRET_KEY: ""
+      STRIPE_WEBHOOK_SECRET: ""

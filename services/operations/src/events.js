@@ -29,13 +29,59 @@ export class DeviceEvents {
       }
     }
   }
+  async openConflict(c, s, column = null, includeMissing = false) {
+    if (!this.ops.management) return null;
+    return one(
+      c,
+      `SELECT x.issue_id FROM incident_issue x JOIN incident i ON i.incident_id=x.incident_id WHERE i.session_id=? AND x.status='OPEN' ${includeMissing ? "" : "AND x.issue_kind='CONFLICT'"} ${column ? `AND x.${column}=TRUE` : ""} LIMIT 1`,
+      [s.session_id],
+    );
+  }
+  async safetyBlocked(c, s, release = false) {
+    const current = await one(
+      c,
+      "SELECT needs_review FROM charging_session WHERE session_id=?",
+      [s.session_id],
+    );
+    if (s.needs_review || current?.needs_review) return true;
+    // Missing ordinary STOP/meter/handover proof can be fulfilled by this event.
+    // Failed START holds, however, must also respect unresolved release issues.
+    return Boolean(
+      await this.openConflict(
+        c,
+        s,
+        release ? "blocks_release" : "blocks_finalization",
+        release && s.status === "START_FAILED",
+      ),
+    );
+  }
   async reject(c, s, code, details) {
     if (s) {
-      await rows(
-        c,
-        "UPDATE charging_session SET needs_review=TRUE,pending_reason=?,status=CASE WHEN open_customer IS NOT NULL THEN ? ELSE status END WHERE session_id=?",
-        [code, "VERIFY_PENDING", s.session_id],
-      );
+      let conflict = { code };
+      if (this.ops.management) {
+        await this.ops.management.ensureIssue(
+          c,
+          s,
+          code,
+          "CONFLICT",
+          details,
+          true,
+          true,
+        );
+        // A resolved immutable issue stays resolved when its rejected payload
+        // is delivered again. Only the open ledger may put a session in review.
+        conflict = await one(
+          c,
+          "SELECT x.code FROM incident_issue x JOIN incident i ON i.incident_id=x.incident_id WHERE i.session_id=? AND x.status='OPEN' AND x.issue_kind='CONFLICT' ORDER BY x.created_at,x.issue_id LIMIT 1",
+          [s.session_id],
+        );
+      }
+      if (conflict)
+        await rows(
+          c,
+          "UPDATE charging_session SET version=version+1,needs_review=TRUE,pending_reason=?,status=CASE WHEN open_customer IS NOT NULL THEN ? ELSE status END WHERE session_id=?",
+          [conflict.code, "VERIFY_PENDING", s.session_id],
+        );
       await this.ops.audit(c, s.source_id, code, s.session_id, details);
     }
     return {
@@ -52,8 +98,8 @@ export class DeviceEvents {
     ]);
     if (
       !initial ||
-      initial.source_id !== source ||
-      initial.device_id !== e.deviceId
+      (e.eventType === "HEARTBEAT" &&
+        (initial.source_id !== source || initial.device_id !== e.deviceId))
     )
       fail(403, "SOURCE_BINDING_MISMATCH");
     let context;
@@ -83,7 +129,10 @@ export class DeviceEvents {
         original: json(prior.payload),
         conflicting: e,
       });
-      return this.reject(c, s, "EVENT_CONFLICT", { eventId: e.eventId });
+      return this.reject(c, s, "EVENT_CONFLICT", {
+        eventId: e.eventId,
+        conflictingPayloadHash: hash,
+      });
     }
     let result;
     if (new Date(e.occurredAt).getTime() > this.ops.now() + 300000)
@@ -95,22 +144,78 @@ export class DeviceEvents {
         },
       };
     else {
-      await rows(c, "UPDATE port SET last_signal_at=? WHERE port_id=?", [
-        sqlTime(this.ops.now()),
-        e.portId,
-      ]);
+      if (initial.source_id === source && initial.device_id === e.deviceId)
+        await rows(c, "UPDATE port SET last_signal_at=? WHERE port_id=?", [
+          sqlTime(this.ops.now()),
+          e.portId,
+        ]);
       result = await this.transition(c, context, e);
     }
+    if (s && result.status === 200 && this.ops.management) {
+      const current = await one(
+        c,
+        "SELECT * FROM charging_session WHERE session_id=?",
+        [s.session_id],
+      );
+      if (e.reason === "DEVICE_FAULT")
+        await this.ops.management.ensureIssue(
+          c,
+          current,
+          "DEVICE_FAULT",
+          "MISSING_PROOF",
+          e.eventId,
+          true,
+          true,
+        );
+      if (
+        current.status === "VERIFY_PENDING" &&
+        current.pending_reason &&
+        !current.needs_review
+      )
+        await this.ops.management.ensureIssue(
+          c,
+          current,
+          current.pending_reason,
+          "MISSING_PROOF",
+          current.pending_reason,
+          current.pending_reason !== "HANDOVER_MISSING",
+          true,
+        );
+      if (current.finalized_at && !current.handover_at)
+        await this.ops.management.ensureIssue(
+          c,
+          current,
+          "HANDOVER_MISSING",
+          "MISSING_PROOF",
+          "handover",
+          false,
+          true,
+        );
+      if (current.needs_review && e.eventType === "START_RESULT")
+        await this.ops.management.ensureIssue(
+          c,
+          current,
+          "OUT_OF_WINDOW",
+          "CONFLICT",
+          e,
+          true,
+          true,
+        );
+    }
     if (result.status < 500)
-      await rows(c, "INSERT INTO device_event VALUES (?,?,?,?,?,?,?)", [
-        source,
-        e.eventId,
-        hash,
-        JSON.stringify(e),
-        sqlTime(this.ops.now()),
-        result.status,
-        JSON.stringify(result.body),
-      ]);
+      await rows(
+        c,
+        "INSERT INTO device_event(source_id,event_id,payload_hash,payload,received_at,response_status,response) VALUES (?,?,?,?,?,?,?)",
+        [
+          source,
+          e.eventId,
+          hash,
+          JSON.stringify(e),
+          sqlTime(this.ops.now()),
+          result.status,
+          JSON.stringify(result.body),
+        ],
+      );
     return result;
   }
   async transition(c, { session: s, booking: b, port }, e) {
@@ -121,7 +226,8 @@ export class DeviceEvents {
     if (e.eventType === "HEARTBEAT") return success;
     if (
       e.powerW !== undefined &&
-      BigInt(e.powerW) > BigInt(port.rated_power_w) * 2n
+      BigInt(e.powerW) >
+        BigInt(s?.rated_power_w_snapshot ?? port.rated_power_w) * 2n
     )
       return this.reject(c, s, "METER_OUT_OF_RANGE", e);
     if (e.eventType === "HANDOVER") {
@@ -135,7 +241,7 @@ export class DeviceEvents {
       );
       await rows(
         c,
-        "UPDATE charging_session SET handover_at=? WHERE session_id=?",
+        "UPDATE charging_session SET version=version+1,handover_at=? WHERE session_id=?",
         [sqlTime(handoverAt), s.session_id],
       );
       s.handover_at = handoverAt;
@@ -152,7 +258,7 @@ export class DeviceEvents {
         ) {
           await rows(
             c,
-            "UPDATE charging_session SET status='START_FAILED',pending_reason=NULL WHERE session_id=?",
+            "UPDATE charging_session SET version=version+1,status='START_FAILED',pending_reason=NULL WHERE session_id=?",
             [s.session_id],
           );
           s.status = "START_FAILED";
@@ -169,7 +275,7 @@ export class DeviceEvents {
           if (this.ops.now() >= new Date(b.end_at).getTime()) {
             await rows(
               c,
-              "UPDATE booking SET status='EXPIRED' WHERE booking_id=?",
+              "UPDATE booking SET version=version+1,status='EXPIRED' WHERE booking_id=?",
               [b.booking_id],
             );
             await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [
@@ -182,8 +288,34 @@ export class DeviceEvents {
       return success;
     }
     if (e.eventType === "SESSION_SIGNAL") {
-      if (s.started_at && isOpen(s.status))
+      if (s.started_at && isOpen(s.status)) {
         await this.ops.queueCommand(c, s, "STOP", e.reason);
+        if (this.ops.smart) {
+          if (e.reason === "VEHICLE_FULL") {
+            await this.ops.smart.notify(c, {
+              accountId: s.customer_id,
+              kind: "BATTERY_FULL",
+              severity: "SUCCESS",
+              title: "Xe đã sạc đầy pin!",
+              message: `Phiên sạc tại cổng ${s.port_id} đã đạt mức pin mục tiêu và đang tự động ngắt an toàn.`,
+              sessionId: s.session_id,
+              bookingId: b.booking_id,
+              stationId: s.station_id,
+            });
+          } else if (e.reason === "DEVICE_FAULT") {
+            await this.ops.smart.notify(c, {
+              accountId: s.customer_id,
+              kind: "DEVICE_FAULT",
+              severity: "ERROR",
+              title: "Cảnh báo sự cố trụ sạc",
+              message: `Thiết bị tại cổng ${s.port_id} vừa báo lỗi kỹ thuật. Phiên sạc đã được dừng khẩn cấp để bảo vệ xe.`,
+              sessionId: s.session_id,
+              bookingId: b.booking_id,
+              stationId: s.station_id,
+            });
+          }
+        }
+      }
       return success;
     }
     if (e.eventType === "METER") {
@@ -243,18 +375,16 @@ export class DeviceEvents {
         if (e.didEnergize === false && e.connectorOccupied === false) {
           await rows(
             c,
-            "UPDATE charging_session SET status='START_FAILED',pending_reason=NULL,handover_at=? WHERE session_id=?",
+            "UPDATE charging_session SET version=version+1,status='START_FAILED',pending_reason=NULL,handover_at=? WHERE session_id=?",
             [sqlTime(e.occurredAt), s.session_id],
           );
-          await rows(
-            c,
-            "DELETE FROM port_hold WHERE port_id=? AND session_id=?",
-            [s.port_id, s.session_id],
-          );
+          s.status = "START_FAILED";
+          s.handover_at = new Date(e.occurredAt);
+          await this.release(c, s, b);
           if (this.ops.now() >= new Date(b.end_at).getTime()) {
             await rows(
               c,
-              "UPDATE booking SET status='EXPIRED' WHERE booking_id=?",
+              "UPDATE booking SET version=version+1,status='EXPIRED' WHERE booking_id=?",
               [b.booking_id],
             );
             await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [
@@ -269,7 +399,7 @@ export class DeviceEvents {
         } else {
           await rows(
             c,
-            "UPDATE charging_session SET status='VERIFY_PENDING',pending_reason='START_FAILURE_WITHOUT_RELEASE_PROOF' WHERE session_id=?",
+            "UPDATE charging_session SET version=version+1,status='VERIFY_PENDING',pending_reason='START_FAILURE_WITHOUT_RELEASE_PROOF' WHERE session_id=?",
             [s.session_id],
           );
           await rows(
@@ -289,22 +419,38 @@ export class DeviceEvents {
       );
       if (!s.started_at) {
         const outOfWindow =
-          new Date(e.occurredAt) < new Date(b.start_at) ||
+          (new Date(e.occurredAt) < new Date(b.start_at) &&
+            !(s.source_id==="esp-demo" && +new Date(s.accepted_at)>=+new Date(b.start_at)-600000)) ||
           new Date(e.occurredAt) >= new Date(b.end_at) ||
           new Date(e.occurredAt) < new Date(s.accepted_at);
-        await rows(
-          c,
-          "UPDATE charging_session SET started_at=?,status='CHARGING',pending_reason=NULL,needs_review=? WHERE session_id=?",
-          [sqlTime(e.occurredAt), outOfWindow, s.session_id],
+        const needsReview = Boolean(
+          outOfWindow || s.needs_review || (await this.openConflict(c, s)),
         );
         await rows(
           c,
-          "UPDATE booking SET status='IN_USE',session_id=? WHERE booking_id=?",
+          "UPDATE charging_session SET version=version+1,started_at=?,status='CHARGING',pending_reason=CASE WHEN ? THEN pending_reason ELSE NULL END,needs_review=? WHERE session_id=?",
+          [sqlTime(e.occurredAt), needsReview, needsReview, s.session_id],
+        );
+        await rows(
+          c,
+          "UPDATE booking SET version=version+1,status='IN_USE',session_id=? WHERE booking_id=?",
           [s.session_id, b.booking_id],
         );
         s.started_at = new Date(e.occurredAt);
         s.status = "CHARGING";
-        s.needs_review = outOfWindow;
+        s.needs_review = needsReview;
+        if (this.ops.smart) {
+          await this.ops.smart.notify(c, {
+            accountId: s.customer_id,
+            kind: "CHARGING_STARTED",
+            severity: "INFO",
+            title: "Bắt đầu sạc thành công",
+            message: `Phiên sạc tại ${b.station_label} (${b.port_label}) đã bắt đầu cấp điện.`,
+            sessionId: s.session_id,
+            bookingId: b.booking_id,
+            stationId: s.station_id,
+          });
+        }
         // Energy starts at zero; START confirmation may contain that reading.
         if (e.energyWh !== undefined && e.energyWh !== "0")
           return this.reject(c, s, "START_ENERGY_NOT_ZERO", e);
@@ -321,7 +467,7 @@ export class DeviceEvents {
     if (e.outcome === "FAILED") {
       await rows(
         c,
-        "UPDATE charging_session SET status='VERIFY_PENDING',pending_reason='STOP_FAILED' WHERE session_id=? AND open_customer IS NOT NULL",
+        "UPDATE charging_session SET version=version+1,status='VERIFY_PENDING',pending_reason='STOP_FAILED' WHERE session_id=? AND open_customer IS NOT NULL",
         [s.session_id],
       );
       return success;
@@ -333,7 +479,7 @@ export class DeviceEvents {
     if (!s.finalized_at) {
       await rows(
         c,
-        "UPDATE charging_session SET stopped_at=COALESCE(stopped_at,?),status='VERIFY_PENDING',pending_reason='AWAITING_FINAL_METER' WHERE session_id=?",
+        "UPDATE charging_session SET version=version+1,stopped_at=COALESCE(stopped_at,?),status='VERIFY_PENDING',pending_reason='AWAITING_FINAL_METER' WHERE session_id=?",
         [sqlTime(e.occurredAt), s.session_id],
       );
       s.stopped_at = s.stopped_at || new Date(e.occurredAt);
@@ -344,7 +490,13 @@ export class DeviceEvents {
         const rejected = await this.finalReading(c, s, e);
         if (rejected) return rejected;
       }
-      await this.finalize(c, s, b);
+      if(s.source_id==="esp-demo" && Number(s.rated_power_w_snapshot)!==7000){
+        const status=s.stop_reason==="DEVICE_FAULT"?"INTERRUPTED":"COMPLETED";
+        await rows(c,"UPDATE charging_session SET status=?,finalized_at=?,pending_reason=NULL WHERE session_id=?",[status,sqlTime(this.ops.now()),s.session_id]);
+        s.finalized_at=new Date(this.ops.now());s.status=status;
+        await this.release(c,s,b);
+        await this.ops.smart.notify(c,{accountId:s.customer_id,kind:"DEMO_STOP",title:s.stop_reason==="VEHICLE_FULL"?"Xe đã sạc đầy":"Đã ngắt đầu ra sạc",message:"Phiên sạc đã kết thúc.",sessionId:s.session_id,stationId:s.station_id});
+      }else await this.finalize(c, s, b);
     }
     return success;
   }
@@ -373,22 +525,53 @@ export class DeviceEvents {
     if (existing && Boolean(existing.is_final) !== Boolean(e.final))
       return this.reject(c, s, "METER_SEQUENCE_CONFLICT", e);
     if (!existing)
-      await rows(c, "INSERT INTO meter_reading VALUES (?,?,?,?,?,?)", [
-        s.session_id,
-        e.sequence,
-        e.energyWh,
-        e.powerW ?? null,
-        sqlTime(e.occurredAt),
-        Boolean(e.final),
-      ]);
-    if (!s.last_meter_at || at >= new Date(s.last_meter_at).getTime()) {
       await rows(
         c,
-        "UPDATE charging_session SET last_energy_wh=?,last_meter_at=? WHERE session_id=?",
-        [e.energyWh, sqlTime(e.occurredAt), s.session_id],
+        "INSERT INTO meter_reading(session_id,sequence_no,energy_wh,power_w,soc_pct,occurred_at,is_final) VALUES (?,?,?,?,?,?,?)",
+        [
+          s.session_id,
+          e.sequence,
+          e.energyWh,
+          e.powerW ?? null,
+          e.socPct ?? null,
+          sqlTime(e.occurredAt),
+          Boolean(e.final),
+        ],
+      );
+    if (!s.last_meter_at || at >= new Date(s.last_meter_at).getTime()) {
+      const prevSoc = s.current_soc_pct;
+      const nextSoc =
+        e.socPct !== undefined && e.socPct !== null
+          ? Number(e.socPct)
+          : s.current_soc_pct;
+      const nextPower = e.powerW ?? s.last_power_w ?? null;
+      await rows(
+        c,
+        "UPDATE charging_session SET version=version+1,last_energy_wh=?,last_meter_at=?,current_soc_pct=?,last_power_w=? WHERE session_id=?",
+        [e.energyWh, sqlTime(e.occurredAt), nextSoc, nextPower, s.session_id],
       );
       s.last_energy_wh = e.energyWh;
       s.last_meter_at = new Date(e.occurredAt);
+      s.current_soc_pct = nextSoc;
+      s.last_power_w = nextPower;
+      if (
+        this.ops.smart &&
+        nextSoc != null &&
+        nextSoc >= 80 &&
+        (prevSoc == null || prevSoc < 80) &&
+        nextSoc < 100
+      ) {
+        await this.ops.smart.notify(c, {
+          accountId: s.customer_id,
+          kind: "BATTERY_80_PERCENT",
+          severity: "INFO",
+          title: `Pin xe đã đạt ${nextSoc}%`,
+          message: `Phiên sạc tại cổng ${s.port_id} đã đạt mức pin ${nextSoc}% — tối ưu để bảo vệ tuổi thọ pin.`,
+          sessionId: s.session_id,
+          bookingId: s.booking_id,
+          stationId: s.station_id,
+        });
+      }
     }
     if (e.final) return this.finalReading(c, s, e);
     return null;
@@ -413,7 +596,7 @@ export class DeviceEvents {
       return this.reject(c, s, "FINAL_METER_TIME_INVALID", e);
     await rows(
       c,
-      "UPDATE charging_session SET final_energy_wh=?,final_meter_at=?,last_energy_wh=?,last_meter_at=? WHERE session_id=?",
+      "UPDATE charging_session SET version=version+1,final_energy_wh=?,final_meter_at=?,last_energy_wh=?,last_meter_at=? WHERE session_id=?",
       [
         e.energyWh,
         sqlTime(e.occurredAt),
@@ -429,12 +612,13 @@ export class DeviceEvents {
     return null;
   }
   async finalize(c, s, b) {
-    if (s.finalized_at || !terminalProof(s)) return;
+    if (s.finalized_at || !terminalProof(s) || (await this.safetyBlocked(c, s)))
+      return;
     const finalized = iso(this.ops.now()),
       status = s.stop_reason === "DEVICE_FAULT" ? "INTERRUPTED" : "COMPLETED";
     await rows(
       c,
-      "UPDATE charging_session SET status=?,pending_reason=NULL,finalized_at=? WHERE session_id=?",
+      "UPDATE charging_session SET version=version+1,status=?,pending_reason=NULL,finalized_at=? WHERE session_id=?",
       [status, sqlTime(finalized), s.session_id],
     );
     s.finalized_at = new Date(finalized);
@@ -476,11 +660,27 @@ export class DeviceEvents {
       payload,
       payload.correlationId,
     );
+    if (this.ops.smart) {
+      await this.ops.smart.notify(c, {
+        accountId: s.customer_id,
+        kind: "INVOICE_READY",
+        severity: status === "INTERRUPTED" ? "WARNING" : "SUCCESS",
+        title:
+          status === "INTERRUPTED"
+            ? "Phiên sạc kết thúc gián đoạn · Đã chốt số đo"
+            : "Phiên sạc hoàn tất · Sẵn sàng xuất hóa đơn",
+        message: `Đã ghi nhận ${(Number(s.final_energy_wh) / 1000).toFixed(3)} kWh tại ${b.station_label}. Bạn có thể thanh toán và tải hóa đơn điện tử PDF.`,
+        sessionId: s.session_id,
+        bookingId: b.booking_id,
+        stationId: b.station_id,
+      });
+    }
     await this.release(c, s, b);
   }
   async release(c, s, b) {
     if (!s.handover_at || (!s.finalized_at && s.status !== "START_FAILED"))
       return;
+    if (await this.safetyBlocked(c, s, true)) return;
     // Arrival order is independent from execution order. An earlier occupancy
     // signal cannot prove this connector was free after the verified stop.
     if (
@@ -497,7 +697,7 @@ export class DeviceEvents {
     if (s.finalized_at) {
       await rows(
         c,
-        "UPDATE booking SET status='COMPLETED',handover_at=? WHERE booking_id=? AND session_id=?",
+        "UPDATE booking SET version=version+1,status='COMPLETED',handover_at=? WHERE booking_id=? AND session_id=?",
         [sqlTime(s.handover_at), b.booking_id, s.session_id],
       );
       await rows(c, "DELETE FROM booking_slot WHERE booking_id=?", [

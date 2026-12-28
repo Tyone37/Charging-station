@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1120" viewBox="0 0 1600 1120"><rect width="100%" height="100%" fill="white"/>
+<rect x="46" y="29" width="95" height="33" rx="12" fill="#10334a" stroke="none"/>
+<text x="93.5" y="50.94" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="white">02  /  03</text>
+<rect x="160" y="26" width="1370" height="38" rx="12" fill="none" stroke="none"/>
+<text x="160" y="50.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">TRẠMSẠC     /     KIẾN TRÚC TRIỂN KHAI     •     DOCKER COMPOSE</text>
+<rect x="46" y="77" width="1500" height="46" rx="12" fill="none" stroke="none"/>
+<text x="46" y="111.9" text-anchor="start" font-family="Arial" font-size="35" font-weight="700" fill="#10334a">Trụ thật, cổng mô phỏng và thanh toán</text>
+<rect x="46" y="132" width="1500" height="29" rx="12" fill="none" stroke="none"/>
+<text x="46" y="152.96" text-anchor="start" font-family="Arial" font-size="19" font-weight="400" fill="#445e73">Đọc theo từng cặp. Mũi tên xanh lá là yêu cầu đi. Mũi tên xanh dương ghi rõ phản hồi cùng kết nối hoặc yêu cầu theo chiều ngược lại.</text>
+<rect x="46" y="183" width="1508" height="32" rx="12" fill="none" stroke="none"/>
+<text x="46" y="205.8" text-anchor="start" font-family="Arial" font-size="20" font-weight="700" fill="#00796d">A    Thiết bị thật  /  ESP32 chủ động hỏi lệnh qua Wi-Fi</text>
+<rect x="46" y="228" width="342" height="128" rx="12" fill="#f4f7fa" stroke="#afc1cf"/>
+<text x="217.0" y="297.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="237" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="259.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#10334a">ESP32-S3</text>
+<rect x="50" y="270" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="293.67999999999995" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">esp32s3-001 · ESP-DEMO-01</text>
+<text x="217.0" y="315.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">RC522, LCD, cảm biến và LED</text>
+<text x="217.0" y="337.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Một board ứng với một cổng</text>
+<rect x="1212" y="228" width="342" height="128" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="1383.0" y="297.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1216" y="237" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="259.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">iot-adapter:8443</text>
+<rect x="1216" y="270" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="293.67999999999995" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Kết thúc TLS tại adapter</text>
+<text x="1383.0" y="315.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Chuyển tiếp nội dung JSON</text>
+<text x="1383.0" y="337.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">và thông tin xác thực</text>
+<path d="M388 277 L1212 277" stroke="#00796d" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1202.0 282.0 L1212 277 L1202.0 272.0" stroke="#00796d" fill="#00796d"/>
+<path d="M1212 340 L388 340" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M398.0 335.0 L388 340 L398.0 345.0" stroke="#24589a" fill="#24589a"/>
+<rect x="397" y="236" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="258.62" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">HTTPS POST  /devices/{id}/exchange   ·   JSON   ·   Bearer token</text>
+<rect x="397" y="298" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="320.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#24589a">Phản hồi HTTPS JSON   ·   Đồng hồ, thời gian chờ RFID, START / STOP / RESET_FAULT</text>
+<rect x="46" y="378" width="342" height="128" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="217.0" y="447.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="387" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="409.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">iot-adapter:8443</text>
+<rect x="50" y="420" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="443.67999999999995" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Kết thúc TLS tại adapter</text>
+<text x="217.0" y="465.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Chuyển tiếp nội dung JSON</text>
+<text x="217.0" y="487.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">và thông tin xác thực</text>
+<rect x="1212" y="378" width="342" height="128" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="1383.0" y="447.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1216" y="387" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="409.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">operations:3002</text>
+<rect x="1216" y="420" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="443.67999999999995" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Kiểm tra thẻ và phiên</text>
+<text x="1383.0" y="465.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Lưu telemetry, phát lệnh</text>
+<text x="1383.0" y="487.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Tạo bảo trì khi có sự cố</text>
+<path d="M388 427 L1212 427" stroke="#00796d" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1202.0 432.0 L1212 427 L1202.0 422.0" stroke="#00796d" fill="#00796d"/>
+<path d="M1212 490 L388 490" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M398.0 485.0 L388 490 L398.0 495.0" stroke="#24589a" fill="#24589a"/>
+<rect x="397" y="386" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="408.62" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">HTTP POST  /devices/{id}/exchange   ·   POLL, TELEMETRY, RFID_SCAN, sự cố</text>
+<rect x="397" y="448" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="470.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#24589a">Phản hồi HTTP JSON   ·   Lệnh đang chờ hoặc xác nhận đã nhận sự kiện</text>
+<rect x="46" y="533" width="1508" height="32" rx="12" fill="none" stroke="none"/>
+<text x="46" y="555.8" text-anchor="start" font-family="Arial" font-size="20" font-weight="700" fill="#00796d">B    Trụ mô phỏng  /  Hai tiến trình phục vụ các nhóm cổng ảo</text>
+<rect x="46" y="575" width="342" height="128" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="217.0" y="644.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="584" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="606.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">operations:3002</text>
+<rect x="50" y="617" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="640.68" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Ghi lệnh vào outbox</text>
+<text x="217.0" y="662.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Worker gửi lệnh và kiểm tra</text>
+<text x="217.0" y="684.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">kết quả khi cần</text>
+<rect x="1212" y="575" width="342" height="128" rx="12" fill="#fff4e4" stroke="#deb478"/>
+<text x="1383.0" y="644.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1216" y="584" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="606.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#9a510f">chargers-a  /  chargers-b</text>
+<rect x="1216" y="617" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="640.68" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">chargers-a:4001</text>
+<text x="1383.0" y="662.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">chargers-b:4002</text>
+<text x="1383.0" y="684.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Mỗi tiến trình có file riêng</text>
+<path d="M388 624 L1212 624" stroke="#00796d" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1202.0 629.0 L1212 624 L1202.0 619.0" stroke="#00796d" fill="#00796d"/>
+<path d="M1212 687 L388 687" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M398.0 682.0 L388 687 L398.0 692.0" stroke="#24589a" fill="#24589a"/>
+<rect x="397" y="583" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="605.62" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">HTTP PUT / GET   /internal/v1/charger/commands/{id}   ·   JSON ký HMAC</text>
+<rect x="397" y="645" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="667.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#24589a">HTTP POST /internal/v1/charger/events   ·   GET /internal/v1/device-bindings</text>
+<rect x="46" y="725" width="1508" height="32" rx="12" fill="none" stroke="none"/>
+<text x="46" y="747.8" text-anchor="start" font-family="Arial" font-size="20" font-weight="700" fill="#00796d">C    Chốt phiên và thu tiền  /  Sự kiện qua HTTP, có outbox và cơ chế thử lại</text>
+<rect x="46" y="766" width="342" height="128" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="217.0" y="835.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="775" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="797.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">operations:3002</text>
+<rect x="50" y="808" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="831.68" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Chốt điện năng theo phiên</text>
+<text x="217.0" y="853.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Ghi SessionFinalized.v1</text>
+<text x="217.0" y="875.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">vào operations.outbox</text>
+<rect x="1212" y="766" width="342" height="128" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="1383.0" y="835.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1216" y="775" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="797.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">billing:8081</text>
+<rect x="1216" y="808" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="831.68" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Ghi nhận sự kiện</text>
+<text x="1383.0" y="853.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Lập hóa đơn theo phiên</text>
+<text x="1383.0" y="875.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Kiểm tra quyền quản lý</text>
+<path d="M388 815 L1212 815" stroke="#00796d" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1202.0 820.0 L1212 815 L1202.0 810.0" stroke="#00796d" fill="#00796d"/>
+<path d="M1212 878 L388 878" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M398.0 873.0 L388 878 L398.0 883.0" stroke="#24589a" fill="#24589a"/>
+<rect x="397" y="774" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="796.62" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">HTTP PUT  /internal/v1/invoices/by-session/{id}   ·   SessionFinalized.v1</text>
+<rect x="397" y="836" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="858.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#24589a">HTTP GET /internal/v1/authorization/stations   ·   POST /internal/v1/authorization/check</text>
+<rect x="46" y="912" width="342" height="128" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="217.0" y="981.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="921" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="943.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">billing:8081</text>
+<rect x="50" y="954" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="217.0" y="977.68" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Ghi payment_outbox</text>
+<text x="217.0" y="999.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Gửi hoặc tra cứu giao dịch</text>
+<text x="217.0" y="1021.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Đối chiếu kết quả</text>
+<rect x="1212" y="912" width="342" height="128" rx="12" fill="#fff4e4" stroke="#deb478"/>
+<text x="1383.0" y="981.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1216" y="921" width="334" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="943.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#9a510f">payment:4003</text>
+<rect x="1216" y="954" width="334" height="80" rx="12" fill="none" stroke="none"/>
+<text x="1383.0" y="977.68" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Cổng thanh toán thử</text>
+<text x="1383.0" y="999.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Lưu trạng thái giao dịch</text>
+<text x="1383.0" y="1021.88" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Gọi lại Billing</text>
+<path d="M388 961 L1212 961" stroke="#00796d" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1202.0 966.0 L1212 961 L1202.0 956.0" stroke="#00796d" fill="#00796d"/>
+<path d="M1212 1024 L388 1024" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M398.0 1019.0 L388 1024 L398.0 1029.0" stroke="#24589a" fill="#24589a"/>
+<rect x="397" y="920" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="942.62" text-anchor="middle" font-family="Arial" font-size="18" font-weight="700" fill="#00796d">HTTP PUT / GET  /internal/v1/simulated-charges/{attempt}   ·   JSON ký HMAC</text>
+<rect x="397" y="982" width="806" height="33" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="1004.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#24589a">Callback HTTP POST  /internal/v1/payment-results   ·   JSON ký HMAC</text>
+<rect x="46" y="1055" width="1508" height="45" rx="12" fill="#edf4f8" stroke="none"/>
+<text x="800.0" y="1083.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">ESP32 điều khiển LED 3,3 V. Điện năng trên hóa đơn thử được ước tính theo thời gian bật đầu ra và công suất mô phỏng 7 kW.</text></svg>

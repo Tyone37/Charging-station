@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1120" viewBox="0 0 1600 1120"><rect width="100%" height="100%" fill="white"/>
+<rect x="46" y="29" width="95" height="33" rx="12" fill="#10334a" stroke="none"/>
+<text x="93.5" y="50.94" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="white">01  /  03</text>
+<rect x="160" y="26" width="1370" height="38" rx="12" fill="none" stroke="none"/>
+<text x="160" y="50.78" text-anchor="start" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">TRẠMSẠC     /     KIẾN TRÚC TRIỂN KHAI     •     DOCKER COMPOSE</text>
+<rect x="46" y="77" width="1500" height="46" rx="12" fill="none" stroke="none"/>
+<text x="46" y="111.9" text-anchor="start" font-family="Arial" font-size="35" font-weight="700" fill="#10334a">Dịch vụ lõi và kết nối MySQL</text>
+<rect x="46" y="132" width="1500" height="29" rx="12" fill="none" stroke="none"/>
+<text x="46" y="152.96" text-anchor="start" font-family="Arial" font-size="19" font-weight="400" fill="#445e73">Mũi tên chỉ phía nhận yêu cầu. Tên máy và cổng là địa chỉ trong mạng Docker, trừ điểm truy cập localhost.</text>
+<rect x="46" y="188" width="360" height="102" rx="12" fill="#f4f7fa" stroke="#afc1cf"/>
+<text x="226.0" y="244.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="197" width="352" height="31" rx="12" fill="none" stroke="none"/>
+<text x="226.0" y="219.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#10334a">Trình duyệt</text>
+<rect x="50" y="230" width="352" height="54" rx="12" fill="none" stroke="none"/>
+<text x="226.0" y="251.73" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Khách hàng, quản lý, admin</text>
+<text x="226.0" y="273.83" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Web và API cùng nguồn</text>
+<rect x="603" y="188" width="394" height="102" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="800.0" y="244.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="607" y="197" width="386" height="31" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="219.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">gateway:3000</text>
+<rect x="607" y="230" width="386" height="54" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="251.73" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Giao diện, kiểm tra phiên</text>
+<text x="800.0" y="273.83" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Định tuyến API và xuất PDF</text>
+<rect x="1194" y="188" width="360" height="102" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="1374.0" y="244.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1198" y="197" width="352" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1374.0" y="219.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">registry:8082</text>
+<rect x="1198" y="230" width="352" height="54" rx="12" fill="none" stroke="none"/>
+<text x="1374.0" y="251.73" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Đăng ký và tra cứu dịch vụ</text>
+<text x="1374.0" y="273.83" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Danh sách instance trong RAM</text>
+<path d="M406 239 L603 239" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M593.0 244.0 L603 239 L593.0 234.0" stroke="#48708a" fill="#48708a"/>
+<rect x="412.0" y="200" width="184" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="504.0" y="219.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP · localhost</text>
+<rect x="416.0" y="249" width="176" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="504.0" y="268.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTML / JSON</text>
+<path d="M997 239 L1194 239" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1184.0 244.0 L1194 239 L1184.0 234.0" stroke="#48708a" fill="#48708a"/>
+<rect x="1006.0" y="200" width="178" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1095.0" y="219.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP GET</text>
+<rect x="1007.5" y="249" width="175" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1095.0" y="268.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">Tra cứu địa chỉ</text>
+<rect x="46" y="415" width="360" height="102" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="226.0" y="471.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="50" y="424" width="352" height="31" rx="12" fill="none" stroke="none"/>
+<text x="226.0" y="446.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">identity:3001</text>
+<rect x="50" y="457" width="352" height="54" rx="12" fill="none" stroke="none"/>
+<text x="226.0" y="478.72999999999996" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Đăng nhập, tài khoản</text>
+<text x="226.0" y="500.83" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Phiên và quyền người dùng</text>
+<rect x="603" y="415" width="394" height="102" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="800.0" y="471.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="607" y="424" width="386" height="31" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="446.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">operations:3002</text>
+<rect x="607" y="457" width="386" height="54" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="478.72999999999996" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Đặt chỗ, RFID, sạc và sự cố</text>
+<text x="800.0" y="500.83" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Điều phối trụ thật và cổng ảo</text>
+<rect x="1194" y="415" width="360" height="102" rx="12" fill="#e3f7f1" stroke="#75bdac"/>
+<text x="1374.0" y="471.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1198" y="424" width="352" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1374.0" y="446.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#00796d">billing:8081</text>
+<rect x="1198" y="457" width="352" height="54" rx="12" fill="none" stroke="none"/>
+<text x="1374.0" y="478.72999999999996" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Hóa đơn, giao dịch</text>
+<text x="1374.0" y="500.83" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Đối soát thanh toán thử</text>
+<path d="M623 290 L226 415" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M241.0 400.0 L226 415 L231.0 410.0" stroke="#48708a" fill="#48708a"/>
+<rect x="269.5" y="338" width="310" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="424.5" y="357.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP JSON · Đăng nhập / xác thực</text>
+<path d="M800 290 L800 415" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M805.0 405.0 L800 415 L795.0 405.0" stroke="#48708a" fill="#48708a"/>
+<rect x="645.0" y="338" width="310" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="800.0" y="357.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP JSON · Đặt chỗ / phiên sạc</text>
+<path d="M977 290 L1374 415" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1369.0 410.0 L1374 415 L1359.0 400.0" stroke="#48708a" fill="#48708a"/>
+<rect x="1020.5" y="338" width="310" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1175.5" y="357.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP JSON · Hóa đơn / thanh toán</text>
+<path d="M603 465 L406 465" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M416.0 460.0 L406 465 L416.0 470.0" stroke="#48708a" fill="#48708a"/>
+<rect x="414.0" y="427" width="180" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="504.0" y="446.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">HTTP GET</text>
+<rect x="411.0" y="475" width="186" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="504.0" y="494.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#445e73">Kiểm tra tài khoản</text>
+<path d="M997 448 L1194 448" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1184.0 453.0 L1194 448 L1184.0 443.0" stroke="#48708a" fill="#48708a"/>
+<rect x="998.5" y="411" width="193" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1095.0" y="430.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#00796d">PUT · Chốt phiên</text>
+<path d="M1194 486 L997 486" stroke="#48708a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1007.0 481.0 L997 486 L1007.0 491.0" stroke="#48708a" fill="#48708a"/>
+<rect x="998.0" y="497" width="194" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1095.0" y="516.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#24589a">GET / POST · Quyền</text>
+<rect x="46" y="645" width="1508" height="203" rx="12" fill="#f3f7fb" stroke="#b4c7dc"/>
+<text x="800.0" y="752.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="61.0" y="672" width="330" height="108" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="226.0" y="731.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="65.0" y="681" width="322" height="31" rx="12" fill="none" stroke="none"/>
+<text x="226.0" y="703.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">Schema  /  identity</text>
+<rect x="65.0" y="714" width="322" height="60" rx="12" fill="none" stroke="none"/>
+<text x="226.0" y="738.73" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">accounts  ·  auth_sessions</text>
+<text x="226.0" y="760.8299999999999" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">login_guards  ·  audit_log</text>
+<path d="M226 517 L226 672" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M231.0 662.0 L226 672 L221.0 662.0" stroke="#24589a" fill="#24589a"/>
+<rect x="93.0" y="549" width="266" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="226.0" y="568.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#24589a">mysql2  ·  MySQL TCP 3306</text>
+<rect x="111.0" y="592" width="230" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="226.0" y="611.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#24589a">identity_app</text>
+<rect x="570.0" y="672" width="460" height="108" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="800.0" y="731.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="574.0" y="681" width="452" height="31" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="703.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">Schema  /  operations</text>
+<rect x="574.0" y="714" width="452" height="60" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="738.73" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">station  ·  port  ·  booking  ·  charging_session</text>
+<text x="800.0" y="760.8299999999999" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">iot_telemetry  ·  meter_reading  ·  outbox</text>
+<path d="M800 517 L800 672" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M805.0 662.0 L800 672 L795.0 662.0" stroke="#24589a" fill="#24589a"/>
+<rect x="667.0" y="549" width="266" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="800.0" y="568.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#24589a">mysql2  ·  MySQL TCP 3306</text>
+<rect x="685.0" y="592" width="230" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="800.0" y="611.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#24589a">operations_app</text>
+<rect x="1209.0" y="672" width="330" height="108" rx="12" fill="#edf4ff" stroke="#91b3e7"/>
+<text x="1374.0" y="731.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#15354b"></text>
+<rect x="1213.0" y="681" width="322" height="31" rx="12" fill="none" stroke="none"/>
+<text x="1374.0" y="703.64" text-anchor="middle" font-family="Arial" font-size="21" font-weight="700" fill="#24589a">Schema  /  billing</text>
+<rect x="1213.0" y="714" width="322" height="60" rx="12" fill="none" stroke="none"/>
+<text x="1374.0" y="738.73" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">invoices  ·  payment_attempts</text>
+<text x="1374.0" y="760.8299999999999" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">payment_outbox  ·  collections</text>
+<path d="M1374 517 L1374 672" stroke="#24589a" stroke-width="1.6" stroke-dasharray="none"/>
+<path d="M1379.0 662.0 L1374 672 L1369.0 662.0" stroke="#24589a" fill="#24589a"/>
+<rect x="1241.0" y="549" width="266" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1374.0" y="568.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#24589a">JDBC  ·  MySQL TCP 3306</text>
+<rect x="1259.0" y="592" width="230" height="28" rx="12" fill="#ffffff" stroke="none"/>
+<text x="1374.0" y="611.44" text-anchor="middle" font-family="Arial" font-size="16" font-weight="700" fill="#24589a">billing_app</text>
+<rect x="60" y="795" width="1480" height="36" rx="12" fill="none" stroke="none"/>
+<text x="800.0" y="819.46" text-anchor="middle" font-family="Arial" font-size="19" font-weight="700" fill="#24589a">mysql:3306    •    MySQL 8.4    •    Volume mysql-data    •    Truy cập từ máy phát triển qua 127.0.0.1:3307</text>
+<rect x="46" y="871" width="1508" height="32" rx="12" fill="none" stroke="none"/>
+<text x="46" y="893.8" text-anchor="start" font-family="Arial" font-size="20" font-weight="700" fill="#00796d">Đăng ký và tìm dịch vụ qua HTTP / JSON</text>
+<rect x="46" y="911" width="320" height="38" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="206.0" y="935.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">PUT   →   registry:8082</text>
+<rect x="385" y="911" width="1169" height="38" rx="12" fill="none" stroke="none"/>
+<text x="385" y="936.12" text-anchor="start" font-family="Arial" font-size="18" font-weight="400" fill="#15354b">identity, operations và billing gửi địa chỉ instance và gia hạn đăng ký định kỳ.</text>
+<rect x="46" y="954" width="320" height="38" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="206.0" y="978.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">GET   →   registry:8082</text>
+<rect x="385" y="954" width="1169" height="38" rx="12" fill="none" stroke="none"/>
+<text x="385" y="979.12" text-anchor="start" font-family="Arial" font-size="18" font-weight="400" fill="#15354b">gateway tra cứu ba dịch vụ lõi. operations tra cứu billing trước khi chuyển sự kiện chốt phiên.</text>
+<rect x="46" y="997" width="320" height="38" rx="12" fill="#e3f7f1" stroke="none"/>
+<text x="206.0" y="1021.78" text-anchor="middle" font-family="Arial" font-size="17" font-weight="700" fill="#00796d">Gọi trực tiếp</text>
+<rect x="385" y="997" width="1169" height="38" rx="12" fill="none" stroke="none"/>
+<text x="385" y="1022.12" text-anchor="start" font-family="Arial" font-size="18" font-weight="400" fill="#15354b">Sau khi tra cứu, bên gọi gửi HTTP đến địa chỉ dịch vụ đích. Registry chỉ cung cấp địa chỉ.</text>
+<rect x="46" y="1055" width="1508" height="45" rx="12" fill="#edf4f8" stroke="none"/>
+<text x="800.0" y="1083.28" text-anchor="middle" font-family="Arial" font-size="17" font-weight="400" fill="#10334a">Ba tài khoản ứng dụng có quyền trên ba schema riêng. Gateway gọi API của dịch vụ sở hữu dữ liệu và không truy vấn MySQL trực tiếp.</text></svg>

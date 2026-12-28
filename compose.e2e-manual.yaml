@@ -1,0 +1,9 @@
+# Disposable test override: force a pending payment to be verified manually.
+# The source still serves signed GET proofs; automatic delivery is unavailable.
+services:
+  billing:
+    environment:
+      WORKER_ENABLED: "false"
+  payment:
+    environment:
+      CALLBACK_URL: http://127.0.0.1:9

@@ -201,3 +201,122 @@ test("conflicting finalized snapshot is retained for review rather than overwrit
   });
   assert.equal(f.writes.at(-1).args[0], "REVIEW");
 });
+
+test("a missing source proof is accepted only from an authenticated signed response", async () => {
+  const path = "/internal/v1/charger/commands/missing";
+  const response = signed({ code: "NOT_FOUND" }, "GET", path);
+  const f = fixture(
+    async () =>
+      new Response(JSON.stringify({ code: "NOT_FOUND" }), {
+        status: 404,
+        headers: response.headers,
+      }),
+  );
+  assert.equal(
+    await f.worker.chargerRequest("charger-a", "missing", "GET"),
+    null,
+  );
+  const unsigned = fixture(async () => new Response("{}", { status: 404 }));
+  await assert.rejects(
+    unsigned.worker.chargerRequest("charger-a", "missing", "GET"),
+  );
+});
+
+test("no-show booking reminds once at +15m, revokes port and clears slots at +25m", async () => {
+  let now = Date.parse("2026-12-25T19:45:00.000Z"); // start_at + 15m (02:45 VN)
+  const booking = {
+    booking_id: "bk-1",
+    booking_code: "BK001",
+    customer_id: "customer-1",
+    station_id: "station-1",
+    station_label: "Trạm 1",
+    port_label: "Cổng Type2 · 7 kW",
+    booking_mode: "ADVANCE",
+    start_at: "2026-12-25T19:30:00.000Z", // 02:30 VN
+    end_at: "2026-12-25T20:00:00.000Z",   // 03:00 VN
+    status: "CONFIRMED",
+  };
+  let hasSession = false;
+  const notifications = [];
+  const audits = [];
+  const deletedSlots = [];
+  const promoted = [];
+  const conn = {
+    query: async () => {},
+    beginTransaction: async () => {},
+    commit: async () => {},
+    rollback: async () => {},
+    release() {},
+    execute: async (sql, args) => {
+      if (sql.includes("FROM charging_session WHERE booking_id=?"))
+        return [hasSession ? [{ 1: 1 }] : []];
+      if (sql.includes("FROM user_notification WHERE booking_id=?"))
+        return [
+          notifications.some(
+            (n) =>
+              n.bookingId === args[0] && n.kind === "BOOKING_NO_SHOW_REMINDER",
+          )
+            ? [{ 1: 1 }]
+            : [],
+        ];
+      if (sql.startsWith("UPDATE booking SET version=version+1,status='EXPIRED'")) {
+        booking.status = "EXPIRED";
+        return [{ affectedRows: 1 }];
+      }
+      if (sql.startsWith("DELETE FROM booking_slot")) {
+        deletedSlots.push(args[0]);
+        return [{ affectedRows: 1 }];
+      }
+      return [[]];
+    },
+  };
+  const pool = {
+    getConnection: async () => conn,
+    execute: async (sql) => {
+      if (sql.includes("FROM charging_session WHERE open_customer")) return [[]];
+      if (sql.includes("FROM booking WHERE status='CONFIRMED'"))
+        return [booking.status === "CONFIRMED" ? [{ booking_id: booking.booking_id }] : []];
+      return [[]];
+    },
+  };
+  const ops = {
+    pool,
+    now: () => now,
+    lockBooking: async () => ({ booking }),
+    audit: async (_c, _actor, action, id, detail) =>
+      audits.push({ action, id, detail }),
+    smart: {
+      notify: async (_c, n) => notifications.push(n),
+      promoteNextWaitlist: async (_c, st, s, e) => promoted.push({ st, s, e }),
+    },
+  };
+  const worker = new Workers(ops, {}, { env });
+
+  // +15m: first reminder sent once, slot still held
+  await worker.deadlines();
+  await worker.deadlines();
+  assert.equal(booking.status, "CONFIRMED");
+  assert.equal(deletedSlots.length, 0);
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].kind, "BOOKING_NO_SHOW_REMINDER");
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].action, "BOOKING_NO_SHOW_REMINDER");
+
+  // If session already started, +25m does NOT revoke
+  now = Date.parse("2026-12-25T19:55:00.000Z"); // +25m (02:55 VN)
+  hasSession = true;
+  await worker.deadlines();
+  assert.equal(booking.status, "CONFIRMED");
+  assert.equal(deletedSlots.length, 0);
+
+  // Without session at +25m: revokes port, clears booking_slot, notifies & promotes waitlist
+  hasSession = false;
+  await worker.deadlines();
+  assert.equal(booking.status, "EXPIRED");
+  assert.deepEqual(deletedSlots, ["bk-1"]);
+  assert.equal(notifications.length, 2);
+  assert.equal(notifications[1].kind, "BOOKING_NO_SHOW_REVOKED");
+  assert.equal(promoted.length, 1);
+  assert.equal(audits.at(-1).action, "BOOKING_EXPIRED");
+  assert.equal(audits.at(-1).detail.reason, "NO_SHOW_REVOKED");
+});

@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Simulator} from "../src/simulator.js";
+import {mkdtempSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+for(const source of ["charger-a","charger-b"]) test(source+" integrates only valid granted intervals",()=>{
+  let now=0;
+  const sim=new Simulator({source,now:()=>now,dynamicPower:true,speed:1,file:join(mkdtempSync(join(tmpdir(),"power-")),"state.json")});
+  const s={sessionId:"s",energyWh:"0",lastMeasuredAt:0,simElapsedMs:0,stopAt:new Date(60000).toISOString()};
+  sim.state.sessions.s=s;
+  assert.equal(sim.currentPower(s),0);
+  sim.acceptPlans([{start:0,end:3000,watts:{s:2400}},{start:3000,end:6000,watts:{s:3600}}]);
+  now=3500;
+  assert.equal(sim.currentPower(s),3600);
+  s.energyWh=sim.measure(s);
+  assert.equal(s.energyWh,"2");
+  now=10000;
+  assert.equal(sim.currentPower(s),0);
+  s.energyWh=sim.measure(s);
+  assert.equal(s.energyWh,"5");
+  sim.acceptPlans([{start:9000,end:12000,watts:{s:3600}}]);
+  now=12000;
+  assert.equal(sim.measure(s),"7");
+});

@@ -1,0 +1,10 @@
+CREATE TABLE IF NOT EXISTS card_profile (
+  customer_id VARCHAR(128) PRIMARY KEY,
+  design TINYINT UNSIGNED NOT NULL DEFAULT 1,
+  request_type VARCHAR(16) NULL,
+  requested_at DATETIME(6) NULL
+) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS lost_card (
+  card_hash CHAR(64) PRIMARY KEY,
+  reported_at DATETIME(6) NOT NULL
+) ENGINE=InnoDB;

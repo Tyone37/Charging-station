@@ -28,6 +28,18 @@ const command = {
   stopAt: "2026-12-01T03:30:00Z",
 };
 
+test("both sources respect a low power port on START and meter readings", () => {
+  for (const source of ["charger-a", "charger-b"]) {
+    const { sim, advance } = fixture(source);
+    sim.command("low", { ...command, ratedPowerW: "1500" });
+    advance(1200);
+    const [start, meter] = sim.state.events.map((e) => e.body);
+    assert.equal(start.powerW, "1500");
+    assert.equal(meter.powerW, "1500");
+    assert.equal(meter.energyWh, source === "charger-a" ? "30" : "27");
+  }
+});
+
 test("independent A and B models yield their respective power profile", () => {
   const a = fixture("charger-a"),
     b = fixture("charger-b");
@@ -120,4 +132,21 @@ test("payment duplicate produces one reference across restart and rejects change
     /KEY_REUSED/,
   );
   assert.throws(() => sim.charge("attempt-2", input), /ALREADY_PAID/);
+});
+
+test("extension moves the automatic stop once and cannot shorten or restart a session",()=>{
+  const {sim,advance}=fixture();
+  sim.speed=1;
+  sim.command("start",command);
+  const request={...command,kind:"EXTEND",stopAt:"2026-12-01T03:45:00Z"};
+  const ack=sim.command("extend",request);
+  assert.equal(ack.stopAt,request.stopAt);
+  assert.deepEqual(sim.command("extend",request),ack);
+  sim.command("late",{...request,stopAt:"2026-12-01T03:35:00Z"});
+  advance(31*60000);
+  assert.equal(sim.state.sessions["session-1"].stopped,false);
+  advance(14*60000);
+  assert.equal(sim.state.sessions["session-1"].stopped,true);
+  sim.command("after",{...request,stopAt:"2026-12-01T04:00:00Z"});
+  assert.equal(sim.state.sessions["session-1"].stopAt,request.stopAt);
 });

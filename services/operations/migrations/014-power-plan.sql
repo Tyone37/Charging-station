@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS power_plan (starts_ms BIGINT PRIMARY KEY, payload JSON NOT NULL) ENGINE=InnoDB;

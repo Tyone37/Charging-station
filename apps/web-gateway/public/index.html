@@ -3,49 +3,250 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#073d49" />
-    <title>Trạm Sạc · Sạc xe thuận tiện</title>
+    <meta name="theme-color" content="#007c70" />
+    <title>Trạm Sạc · Đặt chỗ cho hành trình</title>
+    <link rel="icon" type="image/svg+xml" sizes="any" href="/assets/battery.svg" />
+    <script src="theme.js"></script>
     <link rel="stylesheet" href="styles.css" />
-    <script src="app.js" type="module"></script>
+    <link rel="stylesheet" href="manrope-teal.css" />
+    <link rel="stylesheet" href="shell.css?v=20261228-11" />
+    <link rel="stylesheet" href="booking.css?v=20261228-11" />
+    <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+    <link rel="stylesheet" href="features.css?v=20261228-13" />
+    <link rel="stylesheet" href="ratings.css?v=4" />
+    <link rel="stylesheet" href="mobile.css?v=20261226-20" />
+    <link rel="stylesheet" href="wallet.css?v=8" />
+    <script src="vendor/leaflet/leaflet.js"></script>
+    <link rel="stylesheet" href="live-balance.css?v=3" />
+    <link rel="stylesheet" href="my-card.css?v=9" />
+    <script src="app.js?v=reset1" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Đến nội dung chính</a>
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Trạm Sạc — trang chủ"
-        ><span class="brand-icon" aria-hidden="true">ϟ</span
-        ><span>Trạm<span class="brand-light">Sạc</span></span></a
-      ><span class="demo-badge"><span></span> Bản mô phỏng P1</span>
-      <div id="account" class="account" hidden>
-        <span id="account-name"></span
-        ><button id="logout" class="button ghost small">Đăng xuất</button>
+      <nav class="top-dock" aria-label="Trạm Sạc">
+      <a class="brand" href="/" aria-label="Trạm Sạc — trang chủ">
+        <span class="brand-icon" aria-hidden="true"
+          ><svg class="ui-icon"><use href="./assets/icons.svg#bolt"></use></svg
+        ></span>
+        <span>Trạm<span class="brand-light">Sạc</span></span>
+      </a>
+      <span class="demo-badge"
+        ><span aria-hidden="true"></span>Hệ thống trạm sạc xe điện</span
+      >
+      <div hidden role="group" class="tabs" aria-label="Điều hướng chính">
+            <button data-tab="explore" class="active" type="button">
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#search"></use></svg
+              >Tìm trạm sạc
+            </button>
+            <button data-tab="bookings" type="button">
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#calendar"></use></svg
+              >Lượt đặt của tôi
+            </button>
+            <button data-tab="wallet" type="button" hidden>Ví của tôi</button>
+            <button data-tab="mycard" type="button" hidden>Thẻ của tôi</button>
+            <button data-tab="operator" type="button" hidden>
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#station"></use></svg
+              >Giá dịch vụ
+            </button>
+            <button data-tab="sales" type="button" hidden>
+              <svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#receipt"></use></svg
+              >Tra cứu giao dịch
+            </button>
+          </div>
+      <button id="theme-toggle" class="button secondary theme-toggle" type="button" aria-label="Chuyển sang giao diện tối" aria-pressed="false"><img width="34" height="34" alt="" /></button>
+      <div id="notif-wrap" class="notif-wrap" hidden>
+        <button id="notif-toggle" class="notif-bell" type="button" aria-label="Thông báo" aria-expanded="false" title="Thông báo sự cố &amp; sạc đầy">
+          <img src="./assets/bell-3d.png" width="27" height="27" alt="" />
+          <span id="notif-badge" class="notif-badge" hidden>0</span>
+        </button>
       </div>
+      <div id="account" class="account" hidden>
+        <span class="account-avatar" aria-hidden="true"
+          ><img
+            src="./assets/avatar-3d.jpg"
+            alt=""
+            class="account-avatar-img"
+            width="38"
+            height="38"
+          /><span class="account-status-dot"></span
+        ></span>
+        <span id="account-name" class="account-info"></span>
+        <button id="logout" class="button ghost small" type="button">
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="./assets/icons.svg#logout"></use></svg
+          ><span>Đăng xuất</span>
+        </button>
+      </div>
+      </nav>
     </header>
+    <aside id="notif-drawer" class="notif-drawer" hidden aria-label="Trung tâm thông báo">
+      <div class="notif-drawer-head">
+        <h3>Thông báo của bạn</h3>
+        <div class="notif-drawer-actions">
+          <button id="notif-mark-all" class="button ghost small" type="button">Đọc tất cả</button>
+          <button id="notif-clear-all" class="button danger-soft small" type="button">Xóa tất cả</button>
+        </div>
+      </div>
+      <div id="notif-list" class="notif-list"></div>
+    </aside>
+    <div id="notif-toast-stack" class="notif-toast-stack" aria-live="polite" aria-label="Thông báo nổi"></div>
     <main id="main" tabindex="-1">
-      <section id="login-view" class="login-layout">
+      <section
+        id="login-view"
+        class="login-layout"
+        aria-labelledby="login-heading"
+      >
         <div class="login-story">
-          <h1>Đặt chỗ và thanh toán sạc xe</h1>
-          <p>
-            Tìm trạm gần bạn, giữ chỗ trước và theo dõi phiên sạc trong cùng một
-            nơi.
-          </p>
+          <div class="login-story-copy">
+            <span class="login-story-kicker"
+              ><span class="neon-pulse-dot" aria-hidden="true"></span>NĂNG LƯỢNG XANH · SẠC NHANH DC</span
+            >
+            <h1 id="login-heading">Một chỗ sạc,<br />sẵn cho hành trình.</h1>
+            <p>
+              Tìm trạm phù hợp, đặt chỗ trước và thanh toán phiên sạc trong cùng
+              một nơi.
+            </p>
+          </div>
           <div class="charge-art" aria-hidden="true">
-            <div class="orbit orbit-one"></div>
-            <div class="orbit orbit-two"></div>
-            <div class="charger">
-              <div class="charger-screen">
-                <span>ϟ</span><small>SẴN SÀNG SẠC</small>
-              </div>
-              <div class="charger-line"></div>
-            </div>
+            <img
+              src="./assets/vf9-login-hero.jpg"
+              alt="VinFast VF9 tại trụ sạc nhanh"
+              width="1280"
+              height="960"
+            />
           </div>
           <div class="story-footer">
-            <span>01 &nbsp; Tìm trạm</span><span>02 &nbsp; Đặt chỗ</span
-            ><span>03 &nbsp; Sạc & thanh toán</span>
+            <span
+              ><svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#search"></use></svg
+              >Tìm trạm</span
+            >
+            <span
+              ><svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#calendar"></use></svg
+              >Đặt chỗ</span
+            >
+            <span
+              ><svg class="ui-icon" aria-hidden="true">
+                <use href="./assets/icons.svg#bolt"></use></svg
+              >Sạc và thanh toán</span
+            >
+            <div class="quick-login-wrap">
+              <button
+                id="quick-login-toggle"
+                class="story-quick-btn"
+                type="button"
+                aria-expanded="false"
+                aria-controls="quick-login-menu"
+              >
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6"/><path d="M22 11h-6"/></svg>
+                <span>Đăng nhập nhanh</span>
+                <svg class="quick-login-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6"/></svg>
+              </button>
+              <div id="quick-login-menu" class="quick-login-menu" role="menu" aria-label="Chọn tài khoản đăng nhập nhanh" hidden>
+                <div class="quick-login-head">Chọn tài khoản để điền nhanh (17)</div>
+                <div class="quick-login-scroll">
+                  <div class="quick-login-group">Quản trị &amp; Quản lý</div>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="admin" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-admin" aria-hidden="true">AD</span>
+                    <span class="quick-login-meta"><strong>Quản trị viên</strong><small>admin</small></span>
+                    <span class="quick-login-role is-admin">Quản trị</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="manager" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-manager" aria-hidden="true">QL</span>
+                    <span class="quick-login-meta"><strong>Quản lý trạm</strong><small>manager</small></span>
+                    <span class="quick-login-role is-manager">Quản lý</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="manager2" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-manager" aria-hidden="true">M2</span>
+                    <span class="quick-login-meta"><strong>Quản lý 2 · Thủ Đức</strong><small>manager2</small></span>
+                    <span class="quick-login-role is-manager">Quản lý</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="manager3" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-manager" aria-hidden="true">M3</span>
+                    <span class="quick-login-meta"><strong>Quản lý 3 · Vincom Q1</strong><small>manager3</small></span>
+                    <span class="quick-login-role is-manager">Quản lý</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="manager4" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-manager" aria-hidden="true">M4</span>
+                    <span class="quick-login-meta"><strong>Quản lý 4 · Cầu Rồng ĐN</strong><small>manager4</small></span>
+                    <span class="quick-login-role is-manager">Quản lý</span>
+                  </button>
+                  <div class="quick-login-group">Khách hàng</div>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer1" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer" aria-hidden="true">K1</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 1</strong><small>customer1</small></span>
+                    <span class="quick-login-role is-customer">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer2" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer2" aria-hidden="true">K2</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 2</strong><small>customer2</small></span>
+                    <span class="quick-login-role is-customer2">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer3" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer" aria-hidden="true">K3</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 3</strong><small>customer3</small></span>
+                    <span class="quick-login-role is-customer">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer4" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer2" aria-hidden="true">K4</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 4</strong><small>customer4</small></span>
+                    <span class="quick-login-role is-customer2">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer5" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer" aria-hidden="true">K5</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 5</strong><small>customer5</small></span>
+                    <span class="quick-login-role is-customer">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer6" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer2" aria-hidden="true">K6</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 6</strong><small>customer6</small></span>
+                    <span class="quick-login-role is-customer2">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer7" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer" aria-hidden="true">K7</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 7</strong><small>customer7</small></span>
+                    <span class="quick-login-role is-customer">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer8" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer2" aria-hidden="true">K8</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 8</strong><small>customer8</small></span>
+                    <span class="quick-login-role is-customer2">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer9" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer" aria-hidden="true">K9</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 9</strong><small>customer9</small></span>
+                    <span class="quick-login-role is-customer">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer10" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer2" aria-hidden="true">K10</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 10</strong><small>customer10</small></span>
+                    <span class="quick-login-role is-customer2">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer11" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer" aria-hidden="true">K11</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 11</strong><small>customer11</small></span>
+                    <span class="quick-login-role is-customer">Khách hàng</span>
+                  </button>
+                  <button type="button" class="quick-login-item" role="menuitem" data-quick-user="customer12" data-quick-pass="Demo123!">
+                    <span class="quick-login-avatar is-customer2" aria-hidden="true">K12</span>
+                    <span class="quick-login-meta"><strong>Khách hàng 12</strong><small>customer12</small></span>
+                    <span class="quick-login-role is-customer2">Khách hàng</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
         <div class="login-card">
-          <h2>Đăng nhập</h2>
-          <p class="muted">Đăng nhập để quản lý lượt đặt và phiên sạc.</p>
+          <span class="login-card-kicker">CỔNG ĐẶT CHỖ TRẠMSẠC</span>
+          <h2>Chào bạn,</h2>
+          <p class="muted">Đăng nhập để bắt đầu hành trình.</p>
           <form id="login-form">
             <label
               >Tài khoản<input
@@ -53,219 +254,351 @@
                 autocomplete="username"
                 required
                 maxlength="120"
-                placeholder="Nhập tên tài khoản" /></label
-            ><label
+                placeholder="Nhập tên tài khoản"
+            /></label>
+            <label
               >Mật khẩu<input
                 name="password"
                 type="password"
                 autocomplete="current-password"
                 required
                 maxlength="256"
-                placeholder="Nhập mật khẩu" /></label
-            ><button type="submit" class="button primary full">
-              Đăng nhập <span aria-hidden="true">→</span>
-            </button>
+                placeholder="Nhập mật khẩu"
+            /></label>
+            <button type="submit" class="button primary full">Đăng nhập</button>
             <p id="login-error" class="form-error" role="alert"></p>
           </form>
-          <div class="sample-accounts">
-            <span class="eyebrow">TRẢI NGHIỆM VỚI TÀI KHOẢN MẪU</span>
-            <div>
-              <button class="sample" data-sample="customer1">
-                Khách hàng 1</button
-              ><button class="sample" data-sample="customer2">
-                Khách hàng 2</button
-              ><button class="sample" data-sample="manager">
-                Quản lý trạm
-              </button>
-            </div>
-            <small
-              >Mật khẩu mẫu: <strong>Demo123!</strong><br />Thiết bị và thanh
-              toán được mô phỏng.</small
-            >
-          </div>
+          <button id="register-toggle" class="button ghost full" type="button">Chưa có tài khoản? Đăng ký</button>
+          <form id="register-form" class="p2-form register-form" hidden>
+            <h3>Đăng ký khách hàng</h3>
+            <label>Tài khoản<input name="identifier" required maxlength="120" autocomplete="username" /></label>
+            <label>Mật khẩu<input name="password" type="password" required maxlength="256" autocomplete="new-password" /></label>
+            <p id="register-error" class="form-error" role="alert"></p>
+            <button type="submit" class="button primary full">Tạo tài khoản khách hàng</button>
+          </form>
         </div>
       </section>
       <section id="app-view" class="app-layout" hidden>
-        <nav class="tabs" aria-label="Điều hướng chính">
-          <button data-tab="explore" class="active">Tìm trạm sạc</button
-          ><button data-tab="bookings">Lượt đặt của tôi</button
-          ><button data-tab="operator" hidden>Quản lý trạm</button
-          ><button data-tab="sales" hidden>Tra cứu giao dịch</button>
-        </nav>
-        <div
-          id="notice"
-          class="notice"
-          role="status"
-          aria-live="polite"
-          hidden
-        ></div>
-        <section id="explore-panel" class="panel">
-          <div class="page-heading">
-            <div>
-              <h1>Trạm sạc quanh bạn</h1>
-              <p class="muted">
-                Chọn khung giờ và cổng phù hợp cho hành trình của bạn.
-              </p>
+
+        <div class="workspace-content">
+          <div
+            id="notice"
+            class="notice"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></div>
+          <section id="explore-panel" class="panel">
+<div class="explore-intro">
+  <div class="journey-hero">
+    <div class="journey-copy">
+      <h2>Sạc thông minh.<br /><span>Bứt phá mọi hành trình.</span></h2>
+      <p>Đặt cổng trước trong vài giây, theo dõi công suất trực tiếp<br class="desktop-break" /> và thanh toán không chạm trên cùng một nền tảng.</p>
+      <div class="hero-cta-row">
+        <button id="hero-find" class="button hero-cta" type="button">Đặt chỗ sạc ngay</button>
+      </div>
+    </div>
+    <img class="hero-background" src="./assets/vf9-3d.webp?v=3" alt="" fetchpriority="high">
+  </div>
+  <aside class="journey-guide" aria-label="Hướng dẫn đặt chỗ">
+    <span class="guide-label">QUY TRÌNH NHANH GỌN</span>
+    <h3>3 bước nạp năng lượng.</h3>
+    <ol>
+      <li><span>01</span><div><strong>Chọn trạm &amp; khung giờ</strong><p>Lọc cổng phù hợp và khoảng cách gần nhất.</p></div></li>
+      <li><span>02</span><div><strong>Giữ chỗ trước khi đến</strong><p>Chủ động lịch sạc từ 30 đến 120 phút.</p></div></li>
+      <li><span>03</span><div><strong>Sạc &amp; thanh toán gọn</strong><p>Theo dõi tiến độ và chốt phiên ngay tại app.</p></div></li>
+    </ol>
+  </aside>
+</div>
+            <form id="search-form" class="search-card search-card-neon">
+              <div class="search-neon-fields">
+                <div class="station-search-heading">
+                  <div class="search-title-row">
+                    <span class="search-title-badge" aria-hidden="true">
+                      <svg class="ui-icon"><use href="./assets/icons.svg#bolt"></use></svg>
+                    </span>
+                    <div>
+                      <h1>Tìm chỗ sạc cho xe</h1>
+                      <span class="search-timezone">
+                        <span class="search-tz-dot" aria-hidden="true"></span>
+                        <svg class="ui-icon" aria-hidden="true"><use href="./assets/icons.svg#clock"></use></svg>
+                        Giờ Việt Nam · UTC+7
+                      </span>
+                    </div>
+                  </div>
+                  <div class="search-mode-field">
+                    <input type="hidden" name="searchMode" value="ADVANCE">
+                    <div class="charge-mode-slider" role="group" aria-label="Cách sử dụng">
+                      <span class="charge-mode-thumb" aria-hidden="true"></span>
+                      <button type="button" data-charge-mode="ADVANCE" aria-pressed="true">
+                        <svg class="mode-art" viewBox="0 0 32 32" aria-hidden="true">
+                          <path d="M13 26H7a3 3 0 0 1-3-3V9a3 3 0 0 1 3-3h15a3 3 0 0 1 3 3v4M10 3v6m9-6v6M4 12h21M9 17h2m-2 4h2"/>
+                          <circle cx="22" cy="22" r="7" fill="var(--mode-accent)" stroke="none"/>
+                          <path d="M22 18v4l3 1.5" stroke="var(--mode-hand)"/>
+                        </svg>
+                        Đặt trước
+                      </button>
+                      <button type="button" data-charge-mode="NOW" aria-pressed="false">
+                        <svg class="mode-art" viewBox="0 0 32 32" aria-hidden="true">
+                          <path d="M9 3v6m10-6v6M5 9h18v5a9 9 0 0 1-18 0zM14 23v1a5 5 0 0 0 5 5h4a5 5 0 0 0 5-5v-4"/>
+                          <path d="M15 10.5 9.5 17H14l-1 5 6-7.5h-5z" stroke="none" fill="var(--mode-accent)"/>
+                        </svg>
+                        Sạc ngay
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <div class="search-command-row">
+                  <input name="lat" type="hidden" value="13.7559" />
+                  <input name="lng" type="hidden" value="109.2155" />
+                  <div class="location-input-box">
+                    <svg class="ui-icon" aria-hidden="true">
+                      <use href="./assets/icons.svg#search"></use></svg
+                    ><input
+                      id="location-input"
+                      type="text"
+                      inputmode="search"
+                      autocomplete="off"
+                      placeholder="Tên trạm hoặc địa điểm…"
+                      aria-label="Tìm trạm sạc hoặc địa điểm"
+                    />
+                    <button
+                      type="button"
+                      id="location-clear"
+                      class="location-clear-btn"
+                      aria-label="Xóa từ khóa tìm kiếm"
+                      hidden
+                    >×</button>
+                  </div>
+                  <button type="submit" class="button primary neon-submit">
+                    <svg class="ui-icon" aria-hidden="true">
+                      <use href="./assets/icons.svg#search"></use></svg
+                    ><span>Tìm trạm</span>
+                  </button>
+                </div>
+                <div class="form-grid search-filter-grid">
+                  <label
+                    >Bắt đầu<input
+                      name="startAt"
+                      type="datetime-local"
+                      step="1800"
+                      required
+                  /></label>
+                  <label
+                    >Kết thúc<input
+                      name="endAt"
+                      type="datetime-local"
+                      step="1800"
+                      required
+                  /></label>
+                  <label
+                    >Chuẩn cổng<select name="connectorType">
+                      <option value="">Tất cả chuẩn cổng</option>
+                      <option value="CCS2">CCS2</option>
+                      <option value="Type2">Type 2</option>
+                      <option value="CHAdeMO">CHAdeMO</option>
+                    </select></label
+                  >
+                  <label class="radius-field"
+                    ><span>Bán kính (km)</span>
+                    <div class="radius-input-group">
+                      <input
+                        name="radiusKm"
+                        type="number"
+                        value="20"
+                        min="0.1"
+                        max="200"
+                        step="0.1"
+                        required
+                      />
+                      <div class="radius-chips" role="group" aria-label="Chọn nhanh bán kính">
+                        <button type="button" class="radius-chip" data-radius="5">5</button>
+                        <button type="button" class="radius-chip" data-radius="10">10</button>
+                        <button type="button" class="radius-chip is-active" data-radius="20">20</button>
+                        <button type="button" class="radius-chip" data-radius="50">50</button>
+                      </div>
+                    </div></label
+                  >
+                </div>
+                <div class="search-utility-bar">
+                  <div id="location-active-pill" class="location-active-pill" aria-live="polite">
+                    <span class="location-pill-dot" aria-hidden="true"></span>
+                    <span class="location-pill-prefix">Khu vực:</span>
+                    <strong id="location-label">Mặc định · VF988 Quy Nhơn Nam</strong>
+                  </div>
+                  <div class="search-actions">
+                    <button type="button" id="show-all-stations" class="button secondary small">
+                      <svg class="ui-icon" aria-hidden="true">
+                        <use href="./assets/icons.svg#station"></use></svg
+                      >Tất cả trạm
+                    </button>
+                    <button type="button" id="locate" class="button secondary small">
+                      <svg class="ui-icon" aria-hidden="true">
+                        <use href="./assets/icons.svg#locate"></use></svg
+                      >Vị trí của tôi
+                    </button>
+                    <button type="button" id="gps-qr" class="button secondary small">
+                      <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 13v4h4v4m3-8v4m-7 2v3"/></svg>
+                      GPS điện thoại
+                    </button>
+                  </div>
+                </div>
+                <p class="hint">
+                  <svg class="ui-icon" aria-hidden="true">
+                    <use href="./assets/icons.svg#clock"></use></svg
+                  ><span>Đặt trước tối đa 7 ngày, mỗi lượt 30–120 phút. Chọn giờ bắt đầu và kết thúc vào phút 00 hoặc 30.</span>
+                </p>
+              </div>
+            </form>
+            <section id="stations-map-wrap" class="map-section" aria-label="Bản đồ vệ tinh Google Maps vị trí các trạm sạc">
+              <div class="map-toolbar">
+                <div class="map-toolbar-title">
+                  <svg class="ui-icon" aria-hidden="true"><use href="./assets/icons.svg#pin"></use></svg>
+                  <span id="map-provider-title">Bản đồ vệ tinh Google Maps</span>
+                </div>
+                <div class="actions" style="gap:6px" role="group" aria-label="Chế độ bản đồ">
+                  <button id="map-mode-hybrid" type="button" class="button primary small">Vệ tinh</button>
+                  <button id="map-mode-roadmap" type="button" class="button secondary small">Đường phố</button>
+                  <button id="map-fullscreen-btn" type="button" class="button secondary small" aria-pressed="false" title="Phóng to bản đồ toàn màn hình">⛶ Phóng to</button>
+                </div>
+              </div>
+              <div id="stations-map"></div>
+              <div id="map-locating-overlay" class="map-locating-overlay" role="status" aria-live="polite" hidden>
+                <div class="map-locating-card">
+                  <img src="./assets/locating-car.gif" alt="" class="map-locating-gif" width="88" height="88" />
+                  <div class="map-locating-copy">
+                    <strong>Đang định vị vị trí của bạn…</strong>
+                    <span>Đang thu tín hiệu GPS từ thiết bị</span>
+                  </div>
+                </div>
+              </div>
+              <div class="map-legend" role="group" aria-label="Chú giải bản đồ">
+                <span><i class="map-legend-dot user"></i>Điểm tìm kiếm / GPS</span>
+                <span><i class="map-legend-dot ok"></i>Còn cổng trống</span>
+                <span><i class="map-legend-dot warn"></i>Đang kín cổng</span>
+                <span><i class="map-legend-dot off"></i>Bảo trì / tạm ngừng</span>
+                <span class="map-zoom-guide" aria-label="Giữ Ctrl và lăn chuột để phóng to hoặc thu nhỏ bản đồ">Giữ <kbd>Ctrl</kbd> + lăn chuột để phóng to / thu nhỏ</span>
+              </div>
+            </section>
+            <div class="section-heading" id="distance-order" hidden>
+              <span id="distance-note" class="muted"></span>
+              <button id="distance-toggle" class="button secondary small" type="button"></button>
             </div>
-            <span class="timezone-note">Giờ Việt Nam · UTC+7</span>
-          </div>
-          <form id="search-form" class="search-card">
-            <div class="form-grid">
-              <label
-                >Vĩ độ<input
-                  name="lat"
-                  type="number"
-                  value="10.7769"
-                  min="-90"
-                  max="90"
-                  step="any"
-                  required /></label
-              ><label
-                >Kinh độ<input
-                  name="lng"
-                  type="number"
-                  value="106.7009"
-                  min="-180"
-                  max="180"
-                  step="any"
-                  required /></label
-              ><label
-                >Bán kính (km)<input
-                  name="radiusKm"
-                  type="number"
-                  value="20"
-                  min="0.1"
-                  max="200"
-                  step="0.1"
-                  required /></label
-              ><label
-                >Chuẩn cổng<select name="connectorType">
-                  <option value="">Tất cả chuẩn cổng</option>
-                  <option value="CCS2">CCS2</option>
-                  <option value="TYPE2">Type 2</option>
-                  <option value="CHADEMO">CHAdeMO</option>
-                </select></label
-              >
+            <section id="nearest-station" hidden aria-labelledby="nearest-title">
+              <div class="section-heading">
+                <h2 id="nearest-title">Trạm gần nhất còn cổng</h2>
+                <span id="nearest-origin" class="muted"></span>
+                <button id="resume-route" type="button" class="button secondary small" hidden>Xem tuyến đường</button>
+              </div>
+              <div id="nearest-card"></div>
+            </section>
+            <div class="section-heading" id="other-heading">
+              <h2>Trạm phù hợp <span id="station-count" class="count">0</span></h2>
+              <span class="muted">Chọn Chỉ đường để xem lộ trình lái xe</span>
             </div>
-            <div class="form-grid search-bottom">
-              <label
-                >Bắt đầu<input
-                  name="startAt"
-                  type="datetime-local"
-                  step="1800"
-                  required /></label
-              ><label
-                >Kết thúc<input
-                  name="endAt"
-                  type="datetime-local"
-                  step="1800"
-                  required /></label
-              ><button type="button" id="locate" class="button secondary">
-                Dùng vị trí của tôi</button
-              ><button type="submit" class="button primary">
-                Tìm trạm <span aria-hidden="true">↗</span>
+            <div id="stations" class="station-grid" aria-live="polite"></div>
+            <div id="stations-pager" class="pager-wrap" hidden></div>
+            <button id="more-stations" class="button secondary more" hidden>
+              Xem thêm trạm
+            </button>
+          </section>
+          <section id="wallet-panel" class="panel" hidden></section>
+          <section id="mycard-panel" class="panel" hidden></section>
+          <section id="bookings-panel" class="panel" hidden>
+            <div class="page-heading">
+              <div>
+                <h1>Lượt đặt và phiên sạc</h1>
+                <p class="muted">
+                  Theo dõi lượt đặt, phiên sạc và thanh toán của bạn.
+                </p>
+              </div>
+              <button id="refresh-bookings" class="button secondary">
+                <svg class="ui-icon" aria-hidden="true">
+                  <use href="./assets/icons.svg#refresh"></use></svg
+                >Làm mới
               </button>
             </div>
-            <p class="hint">
-              Đặt trước trong 7 ngày, từ 30–120 phút, bắt đầu và kết thúc vào
-              phút 00 hoặc 30.
-            </p>
-          </form>
-          <div class="section-heading">
-            <h2>
-              Trạm phù hợp <span id="station-count" class="count">0</span>
-            </h2>
-            <span class="muted">Sắp xếp gần bạn nhất</span>
-          </div>
-          <div id="stations" class="station-grid" aria-live="polite"></div>
-          <button id="more-stations" class="button secondary more" hidden>
-            Xem thêm trạm
-          </button>
-        </section>
-        <section id="bookings-panel" class="panel" hidden>
-          <div class="page-heading">
-            <div>
-              <h1>Lượt đặt & phiên sạc</h1>
-              <p class="muted">
-                Theo dõi tiến trình từ lúc đặt chỗ đến khi hoàn tất thanh toán.
-              </p>
-            </div>
-            <button id="refresh-bookings" class="button secondary">
-              Làm mới
+            <form id="booking-filter" class="booking-filter-bar" aria-label="Lọc lượt đặt theo trạng thái">
+              <input type="hidden" name="status" value="" />
+              <span class="booking-filter-label">Trạng thái:</span>
+              <div class="booking-status-pills" role="group" aria-label="Chọn trạng thái lượt đặt">
+                <button type="button" class="status-filter-pill is-active" data-booking-status="" aria-pressed="true">Tất cả</button>
+                <button type="button" class="status-filter-pill tone-good" data-booking-status="CONFIRMED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Đã xác nhận</button>
+                <button type="button" class="status-filter-pill tone-charging" data-booking-status="IN_USE" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Đang sử dụng</button>
+                <button type="button" class="status-filter-pill tone-completed" data-booking-status="COMPLETED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Hoàn tất</button>
+                <button type="button" class="status-filter-pill tone-bad" data-booking-status="CANCELLED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Đã hủy</button>
+                <button type="button" class="status-filter-pill tone-pending" data-booking-status="EXPIRED" aria-pressed="false"><span class="pill-dot" aria-hidden="true"></span>Hết hạn</button>
+              </div>
+            </form>
+            <div id="waitlist-section"></div>
+            <div id="bookings" class="booking-list" aria-live="polite"></div>
+            <div id="bookings-pager" class="pager-wrap" hidden></div>
+            <button id="more-bookings" class="button secondary more" hidden>
+              Xem thêm lượt đặt
             </button>
-          </div>
-          <form id="booking-filter" class="filter-row">
-            <label
-              >Trạng thái<select name="status">
-                <option value="">Tất cả lượt đặt</option>
-                <option value="CONFIRMED">Đã xác nhận</option>
-                <option value="IN_USE">Đang sử dụng</option>
-                <option value="COMPLETED">Hoàn tất</option>
-                <option value="CANCELLED">Đã hủy</option>
-                <option value="EXPIRED">Hết hạn</option>
-              </select></label
-            ><button class="button secondary">Áp dụng</button>
-          </form>
-          <div id="bookings" class="booking-list" aria-live="polite"></div>
-          <button id="more-bookings" class="button secondary more" hidden>
-            Xem thêm lượt đặt
-          </button>
-        </section>
-        <section id="operator-panel" class="panel" hidden>
-          <div class="page-heading">
-            <div>
-              <h1>Giá sạc tại trạm</h1>
-              <p class="muted">
-                Cập nhật giá cho các trạm bạn được cấp quyền quản lý.
-              </p>
+          </section>
+          <section id="operator-panel" class="panel" hidden>
+            <div class="page-heading">
+              <div>
+                <h1>Giá sạc tại trạm</h1>
+                <p class="muted">Cập nhật giá tại các trạm bạn quản lý.</p>
+              </div>
+              <button id="refresh-operator" class="button secondary">
+                <svg class="ui-icon" aria-hidden="true">
+                  <use href="./assets/icons.svg#refresh"></use></svg
+                >Làm mới
+              </button>
             </div>
-            <button id="refresh-operator" class="button secondary">
-              Làm mới
+            <div
+              id="operator-stations"
+              class="station-grid"
+              aria-live="polite"
+            ></div>
+            <div id="operator-pager" class="pager-wrap" hidden></div>
+          </section>
+          <section id="sales-panel" class="panel" hidden>
+            <div class="page-heading">
+              <div>
+                <h1>Tra cứu giao dịch</h1>
+                <p class="muted">
+                  Lọc theo ngày tạo lượt đặt, tính theo giờ Việt Nam.
+                </p>
+              </div>
+            </div>
+            <form id="sales-filter" class="search-card form-grid">
+              <label
+                >Trạm<select name="stationId">
+                  <option value="">Tất cả trạm được quản lý</option>
+                </select></label
+              >
+              <label>Từ ngày<input name="from" type="date" /></label>
+              <label>Đến ngày<input name="to" type="date" /></label>
+              <label
+                >Trạng thái<select name="status">
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="CONFIRMED">Đã xác nhận</option>
+                  <option value="IN_USE">Đang sử dụng</option>
+                  <option value="COMPLETED">Hoàn tất</option>
+                  <option value="CANCELLED">Đã hủy</option>
+                  <option value="EXPIRED">Hết hạn</option>
+                </select></label
+              >
+              <button class="button primary">
+                <svg class="ui-icon" aria-hidden="true">
+                  <use href="./assets/icons.svg#search"></use></svg
+                >Tra cứu giao dịch
+              </button>
+            </form>
+            <div id="sales" class="booking-list" aria-live="polite"></div>
+            <button id="more-sales" class="button secondary more" hidden>
+              Xem thêm giao dịch
             </button>
-          </div>
-          <div
-            id="operator-stations"
-            class="station-grid"
-            aria-live="polite"
-          ></div>
-        </section>
-        <section id="sales-panel" class="panel" hidden>
-          <div class="page-heading">
-            <div>
-              <h1>Tra cứu lượt đặt</h1>
-              <p class="muted">
-                Lọc theo ngày tạo lượt đặt, tính theo giờ Việt Nam.
-              </p>
-            </div>
-          </div>
-          <form id="sales-filter" class="search-card form-grid">
-            <label
-              >Trạm<select name="stationId">
-                <option value="">Tất cả trạm được quản lý</option>
-              </select></label
-            ><label>Từ ngày<input name="from" type="date" /></label
-            ><label>Đến ngày<input name="to" type="date" /></label
-            ><label
-              >Trạng thái<select name="status">
-                <option value="">Tất cả trạng thái</option>
-                <option value="CONFIRMED">Đã xác nhận</option>
-                <option value="IN_USE">Đang sử dụng</option>
-                <option value="COMPLETED">Hoàn tất</option>
-                <option value="CANCELLED">Đã hủy</option>
-                <option value="EXPIRED">Hết hạn</option>
-              </select></label
-            ><button class="button primary">Tra cứu giao dịch</button>
-          </form>
-          <div id="sales" class="booking-list" aria-live="polite"></div>
-          <button id="more-sales" class="button secondary more" hidden>
-            Xem thêm giao dịch
-          </button>
-        </section>
+          </section>
+        </div>
       </section>
     </main>
     <footer class="footer">
-      <span>TrạmSạc · Đặt chỗ, sạc và thanh toán</span
-      ><span>Môi trường mô phỏng</span>
+      <span>TrạmSạc · Đặt chỗ, sạc và thanh toán</span>
     </footer>
     <dialog id="detail-dialog" aria-labelledby="dialog-title">
       <div class="dialog-header">
@@ -273,12 +606,29 @@
         <button
           id="close-dialog"
           class="icon-button"
+          type="button"
           aria-label="Đóng chi tiết"
         >
-          ×
+          <svg class="ui-icon" aria-hidden="true">
+            <use href="./assets/icons.svg#close"></use>
+          </svg>
         </button>
       </div>
       <div id="dialog-content"></div>
+    </dialog>
+    <dialog id="confirm-dialog" class="action-confirm-dialog" aria-labelledby="confirm-title">
+      <div class="confirm-dialog-body">
+        <div class="confirm-dialog-head">
+          <span id="confirm-icon" class="confirm-dialog-icon" aria-hidden="true"></span>
+          <h3 id="confirm-title">Xác nhận thao tác</h3>
+        </div>
+        <p id="confirm-message" class="confirm-dialog-msg"></p>
+        <div id="confirm-details"></div>
+        <div class="confirm-dialog-actions">
+          <button id="confirm-cancel" class="button secondary" type="button">Hủy</button>
+          <button id="confirm-ok" class="button primary" type="button">Xác nhận</button>
+        </div>
+      </div>
     </dialog>
   </body>
 </html>

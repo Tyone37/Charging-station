@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
+@org.springframework.context.annotation.DependsOn("billingMigrations")
 public class BillingService {
   private final JdbcTemplate db;
   private final TransactionTemplate tx;
@@ -43,7 +44,8 @@ public class BillingService {
 
   static String text(Map<String, Object> m, String k) {
     Object v = m.get(k);
-    if (!(v instanceof String s) || s.isBlank() || s.length() > 128) throw Api.invalid();
+    int limit = k.equals("stationLabel") || k.equals("portLabel") ? 200 : 128;
+    if (!(v instanceof String s) || s.isBlank() || s.length() > limit) throw Api.invalid();
     return s;
   }
 
@@ -53,7 +55,7 @@ public class BillingService {
     return s;
   }
 
-  private Map<String, Object> read(String raw) {
+  Map<String, Object> read(String raw) {
     try {
       return json.readValue(raw, new TypeReference<>() {});
     } catch (Exception e) {
@@ -61,18 +63,18 @@ public class BillingService {
     }
   }
 
-  private Map<String, Object> row(String sql, Object... args) {
+  Map<String, Object> row(String sql, Object... args) {
     var rows = db.queryForList(sql, args);
     return rows.isEmpty() ? null : rows.getFirst();
   }
 
-  private static String column(Map<String, Object> row, String k) {
+  static String column(Map<String, Object> row, String k) {
     Object v = row.get(k);
     if (v == null) v = row.get(k.toUpperCase(Locale.ROOT));
     return v == null ? null : v.toString();
   }
 
-  private static boolean flag(Map<String, Object> row, String k) {
+  static boolean flag(Map<String, Object> row, String k) {
     return "true".equalsIgnoreCase(column(row, k)) || "1".equals(column(row, k));
   }
 
@@ -80,8 +82,30 @@ public class BillingService {
     return Instant.now().toString();
   }
 
-  private void markReview(String id, String kind, Map<String, Object> payload) {
-    db.update("UPDATE invoices SET needs_review=TRUE WHERE invoice_id=?", id);
+  private void audit(
+      String actor,
+      String action,
+      String type,
+      String resource,
+      String station,
+      String result,
+      String correlation) {
+    db.update(
+        "INSERT INTO"
+            + " audit_log(occurred_at,actor,action,resource_type,resource_id,station_id,result_code,correlation_id)"
+            + " VALUES(?,?,?,?,?,?,?,?)",
+        LocalDateTime.now(ZoneOffset.UTC),
+        actor,
+        action,
+        type,
+        resource,
+        station,
+        result,
+        correlation);
+  }
+
+  void markReview(String id, String kind, Map<String, Object> payload) {
+    db.update("UPDATE invoices SET needs_review=TRUE,version=version+1 WHERE invoice_id=?", id);
     db.update(
         "INSERT INTO conflicts(conflict_id,invoice_id,kind,payload_json,created_at)"
             + " VALUES(?,?,?,?,?)",
@@ -90,6 +114,18 @@ public class BillingService {
         kind,
         canonical(payload),
         now());
+    var invoice = id == null ? null : row("SELECT station_id FROM invoices WHERE invoice_id=?", id);
+    Object correlation =
+        payload.getOrDefault(
+            "correlationId", payload.getOrDefault("eventId", UUID.randomUUID().toString()));
+    audit(
+        "billing",
+        "INVOICE_REVIEW_REQUIRED",
+        "INVOICE",
+        id == null ? "unknown" : id,
+        invoice == null ? null : column(invoice, "station_id"),
+        kind,
+        correlation.toString());
   }
 
   public Api.Result finalizeSession(String session, Map<String, Object> input) {
@@ -180,8 +216,67 @@ public class BillingService {
               total,
               "0".equals(total) ? "NO_PAYMENT_REQUIRED" : "UNPAID",
               now());
+          audit(
+              "operations",
+              "INVOICE_CREATED",
+              "INVOICE",
+              id,
+              (String) data.get("stationId"),
+              "CREATED",
+              (String) data.get("correlationId"));
           return Api.ok(201, invoice(id));
         });
+  }
+
+  Map<String, Object> rate(String account, String id, Map<String,Object> body) {
+    if (!(body.get("score") instanceof Integer score) || score < 1 || score > 6
+        || !(body.getOrDefault("feedback", "") instanceof String text) || text.length() > 1000)
+      throw Api.invalid();
+    return tx.execute(status -> {
+      var invoice = row("SELECT * FROM invoices WHERE invoice_id=? AND customer_id=? FOR UPDATE", id, account);
+      if (invoice == null) throw Api.absent();
+      if (!"PAID".equals(column(invoice,"status")) || flag(invoice,"needs_review"))
+        throw new Api.Error(409,"PAYMENT_REQUIRED","Chỉ đánh giá sau khi thanh toán thành công.");
+      var existing = row("SELECT score,feedback FROM service_ratings WHERE invoice_id=?",id);
+      if (existing == null) {
+        db.update("INSERT INTO service_ratings(invoice_id,score,feedback,submitted_ms) VALUES(?,?,?,?)",
+            id, score, text.strip(), System.currentTimeMillis());
+      } else if (!score.toString().equals(column(existing,"score")) || !text.strip().equals(column(existing,"feedback"))) {
+        throw new Api.Error(409,"ALREADY_RATED","Bạn đã đánh giá phiên sạc này.");
+      }
+      return Map.of("score", score);
+    });
+  }
+
+  List<Map<String,Object>> bookingRatings(String account, List<String> ids) {
+    if (ids.isEmpty()) return List.of();
+    if (ids.size()>500) throw Api.invalid();
+    var args = new ArrayList<String>();
+    args.add(account);
+    args.addAll(ids);
+    return db.query("SELECT i.booking_id,i.invoice_id,COALESCE(r.score,0) FROM invoices i "
+        + "LEFT JOIN service_ratings r ON r.invoice_id=i.invoice_id "
+        + "WHERE i.customer_id=? AND i.status='PAID' AND i.needs_review=FALSE AND i.booking_id IN ("
+        + String.join(",",Collections.nCopies(ids.size(),"?")) + ")",
+        (rs,n) -> Map.<String,Object>of("bookingId",rs.getString(1),"invoiceId",rs.getString(2),
+            "score",rs.getInt(3)), args.toArray());
+  }
+
+  List<Map<String,Object>> ratings(List<String> stations) {
+    if (stations != null && stations.isEmpty()) return List.of();
+    var args = new ArrayList<Object>();
+    args.add(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(89)
+        .atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant().toEpochMilli());
+    String scope = "";
+    if (stations != null) {
+      scope = " AND i.station_id IN (" + String.join(",", Collections.nCopies(stations.size(), "?")) + ")";
+      args.addAll(stations);
+    }
+    return db.query("SELECT i.station_id,r.score,r.feedback,r.submitted_ms FROM service_ratings r "
+        + "JOIN invoices i ON i.invoice_id=r.invoice_id WHERE r.submitted_ms>=?" + scope
+        + " ORDER BY r.submitted_ms DESC",
+        (rs,n) -> Map.<String,Object>of("stationId",rs.getString(1),"score",rs.getInt(2),
+            "feedback",rs.getString(3),"submittedAt",rs.getLong(4)), args.toArray());
   }
 
   public Map<String, Object> invoice(String id) {
@@ -189,8 +284,13 @@ public class BillingService {
     if (r == null) throw Api.absent();
     var v = new LinkedHashMap<>(read(column(r, "snapshot_json")));
     v.put("invoiceId", id);
+    v.put("version", Long.parseLong(column(r, "version")));
     v.put("totalVnd", column(r, "total_vnd"));
     v.put("status", column(r, "status"));
+    if ("PAID".equals(v.get("status"))) {
+      var rating = row("SELECT score FROM service_ratings WHERE invoice_id=?",id);
+      if (rating != null) v.put("serviceScore", Integer.parseInt(column(rating,"score")));
+    }
     v.put("needsReview", flag(r, "needs_review"));
     v.put("createdAt", column(r, "created_at"));
     return v;
@@ -212,6 +312,7 @@ public class BillingService {
         (rs, n) -> {
           var out = new LinkedHashMap<String, Object>();
           out.put("attemptId", rs.getString("attempt_id"));
+          out.put("version", rs.getLong("version"));
           out.put("invoiceId", rs.getString("invoice_id"));
           out.put("status", rs.getString("status"));
           out.put("createdAt", rs.getString("created_at"));
@@ -223,7 +324,16 @@ public class BillingService {
   }
 
   public Api.Result newAttempt(String id, String account, String key, String body) {
+    return newAttempt(id, account, key, body, UUID.randomUUID().toString());
+  }
+
+  public Api.Result newAttempt(
+      String id, String account, String key, String body, String correlation) {
     if (key == null || key.isBlank() || key.length() > 128) throw Api.invalid();
+    final String auditCorrelation =
+        correlation == null || correlation.isBlank() || correlation.length() > 128
+            ? UUID.randomUUID().toString()
+            : correlation;
     return tx.execute(
         t -> {
           // Every payment mutation locks the invoice before its attempts.
@@ -276,11 +386,19 @@ public class BillingService {
               attempt,
               "SEND",
               System.currentTimeMillis());
+          audit(
+              account,
+              "PAYMENT_ATTEMPT_CREATED",
+              "PAYMENT_ATTEMPT",
+              attempt,
+              column(inv, "station_id"),
+              "PENDING",
+              auditCorrelation);
           return Api.ok(202, Map.of("attemptId", attempt, "status", "PENDING"));
         });
   }
 
-  void rejectDelivery(String attemptId, Map<String, Object> proof) {
+  void rejectDelivery(String attemptId, Map<String, Object> proof, String leaseToken) {
     tx.executeWithoutResult(
         t -> {
           var attempt =
@@ -290,7 +408,11 @@ public class BillingService {
           db.queryForList(
               "SELECT invoice_id FROM invoices WHERE invoice_id=? FOR UPDATE", invoiceId);
           markReview(invoiceId, "PAYMENT_DELIVERY_CONFLICT", proof);
-          db.update("UPDATE payment_outbox SET done=TRUE WHERE attempt_id=?", attemptId);
+          db.update(
+              "UPDATE payment_outbox SET done=TRUE WHERE attempt_id=? AND lease_token=? AND"
+                  + " done=FALSE",
+              attemptId,
+              leaseToken);
         });
   }
 
@@ -304,7 +426,18 @@ public class BillingService {
     return Api.conflict("PAYMENT_CONFLICT", "Kết quả thanh toán cần đối chiếu");
   }
 
-  public Api.Result applyProof(Map<String, Object> proof) {
+  void lockPaymentEvent(String eventId) {
+    db.update(
+        "INSERT INTO payment_event_guards(source_id,event_id) VALUES('payment',?) ON DUPLICATE KEY"
+            + " UPDATE event_id=event_id",
+        eventId);
+    db.queryForList(
+        "SELECT event_id FROM payment_event_guards WHERE source_id='payment' AND event_id=? FOR"
+            + " UPDATE",
+        eventId);
+  }
+
+  Map<String, Object> normalizedProof(Map<String, Object> proof) {
     var p = new TreeMap<String, Object>();
     for (String k :
         List.of(
@@ -320,11 +453,21 @@ public class BillingService {
     Instant.parse(text(p, "occurredAt"));
     String outcome = text(p, "outcome");
     if (!Set.of("SUCCEEDED", "FAILED", "UNKNOWN").contains(outcome)) throw Api.invalid();
+    return p;
+  }
+
+  public Api.Result applyProof(Map<String, Object> proof) {
+    var p = normalizedProof(proof);
+    String outcome = text(p, "outcome");
     String digest = hash(canonical(p));
     return tx.execute(
         t -> {
-          String id = text(p, "invoiceId"), attempt = text(p, "attemptId");
-          // Every payment mutation locks the invoice before its attempts.
+          lockPaymentEvent(text(p, "eventId"));
+          String requestedId = text(p, "invoiceId"), attempt = text(p, "attemptId");
+          var link = row("SELECT invoice_id FROM payment_attempts WHERE attempt_id=?", attempt);
+          if (link == null) throw Api.absent();
+          String id = column(link, "invoice_id");
+          // Resolve the actual immutable link before locking invoice -> attempt.
           var inv = row("SELECT * FROM invoices WHERE invoice_id=? FOR UPDATE", id);
           var a = row("SELECT * FROM payment_attempts WHERE attempt_id=? FOR UPDATE", attempt);
           if (inv == null || a == null) throw Api.absent();
@@ -348,7 +491,7 @@ public class BillingService {
               digest,
               now());
           boolean mismatch =
-              !id.equals(column(a, "invoice_id"))
+              !requestedId.equals(id)
                   || !"VND".equals(p.get("currency"))
                   || !column(inv, "total_vnd").equals(p.get("amountVnd"))
                   || (column(a, "payment_ref") != null
@@ -367,13 +510,24 @@ public class BillingService {
                       || (priorProof != null
                           && !terminalHash.equals(column(priorProof, "proof_hash"))));
           if (mismatch || finalChanged) {
-            if (!id.equals(column(a, "invoice_id"))) {
-              markReview(column(a, "invoice_id"), "PAYMENT_LINK_CONFLICT", p);
-            }
             return rejectProof(id, "PAYMENT_CONFLICT", p);
           }
           if (terminal) return Api.ok(200, Map.of("accepted", true));
+          if (flag(inv, "needs_review")) return rejectProof(id, "PAYMENT_REVIEW_REQUIRED", p);
           if ("SUCCEEDED".equals(outcome)) {
+            if ("0".equals(column(inv, "total_vnd"))) return rejectProof(id, "ZERO_COLLECTION", p);
+            // Serialize a provider reference across invoices as well as unique invoice collection.
+            db.update(
+                "INSERT INTO payment_ref_guards(payment_ref,invoice_id) VALUES(?,?) ON DUPLICATE"
+                    + " KEY UPDATE payment_ref=payment_ref",
+                p.get("paymentRef"),
+                id);
+            var reference =
+                row(
+                    "SELECT invoice_id FROM payment_ref_guards WHERE payment_ref=? FOR UPDATE",
+                    p.get("paymentRef"));
+            if (!id.equals(column(reference, "invoice_id")) || "PAID".equals(column(inv, "status")))
+              return rejectProof(id, "DUPLICATE_COLLECTION", p);
             var ref =
                 row(
                     "SELECT * FROM collections WHERE payment_ref=? OR invoice_id=?",
@@ -383,18 +537,21 @@ public class BillingService {
               return rejectProof(id, "DUPLICATE_COLLECTION", p);
             }
             db.update(
-                "INSERT INTO collections(invoice_id,attempt_id,payment_ref,amount_vnd,collected_at)"
-                    + " VALUES(?,?,?,?,?)",
+                "INSERT INTO"
+                    + " collections(invoice_id,attempt_id,payment_ref,amount_vnd,collected_at,recorded_success_at,recording_basis)"
+                    + " VALUES(?,?,?,?,?,?,'CURRENT_VERIFIED')",
                 id,
                 attempt,
                 p.get("paymentRef"),
                 p.get("amountVnd"),
-                p.get("occurredAt"));
-            db.update("UPDATE invoices SET status='PAID' WHERE invoice_id=?", id);
+                p.get("occurredAt"),
+                LocalDateTime.now(ZoneOffset.UTC));
+            db.update("UPDATE invoices SET status='PAID',version=version+1 WHERE invoice_id=?", id);
           }
           String next = "UNKNOWN".equals(outcome) ? "VERIFY_PENDING" : outcome;
           db.update(
-              "UPDATE payment_attempts SET status=?,payment_ref=?,verified_at=?,open_invoice_id=?"
+              "UPDATE payment_attempts SET"
+                  + " status=?,payment_ref=?,verified_at=?,open_invoice_id=?,version=version+1"
                   + " WHERE attempt_id=?",
               next,
               p.get("paymentRef"),
@@ -408,6 +565,16 @@ public class BillingService {
                 terminalHash);
             db.update("UPDATE payment_outbox SET done=TRUE WHERE attempt_id=?", attempt);
           }
+          db.update(
+              "INSERT INTO"
+                  + " audit_log(occurred_at,actor,action,resource_type,resource_id,station_id,result_code,correlation_id)"
+                  + " VALUES(?,?,'PAYMENT_PROOF_APPLIED','PAYMENT_ATTEMPT',?,?,?,?)",
+              LocalDateTime.now(ZoneOffset.UTC),
+              "payment-source",
+              attempt,
+              column(inv, "station_id"),
+              next,
+              text(p, "eventId"));
           return Api.ok(200, Map.of("accepted", true));
         });
   }

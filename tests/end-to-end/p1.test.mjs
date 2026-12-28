@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { beginWindow, control } from "./fixture.mjs";
 
 const base = process.env.P1_URL || "http://localhost:3000";
 const items = (value) =>
@@ -40,6 +40,8 @@ async function client(identifier) {
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    if (result.headers.get("content-type")?.includes("application/pdf"))
+      return { status: result.status, body: Buffer.from(await result.arrayBuffer()) };
     return {
       status: result.status,
       body: result.status === 204 ? null : await result.json(),
@@ -59,26 +61,6 @@ async function until(read, accept, description) {
 
 // Test fixture only: a booking whose window has just begun avoids a real half-hour wait.
 // Run this suite on the local demo/test database, before adding personal demo data.
-function beginWindow(bookingId) {
-  assert.match(bookingId, /^[a-zA-Z0-9-]+$/);
-  execFileSync(
-    "docker",
-    [
-      "compose",
-      "exec",
-      "-T",
-      "mysql",
-      "env",
-      "MYSQL_PWD=local_operations_only",
-      "mysql",
-      "-uoperations_app",
-      "operations",
-      "-e",
-      `UPDATE booking SET start_at=FROM_UNIXTIME(FLOOR(UNIX_TIMESTAMP(UTC_TIMESTAMP())/1800)*1800) WHERE booking_id='${bookingId}'`,
-    ],
-    { stdio: "pipe" },
-  );
-}
 
 test(
   "P1 connects customer, both charger sources, billing and operator with conflict protection",
@@ -94,6 +76,18 @@ test(
       startAt: start.toISOString(),
       endAt: end.toISOString(),
     };
+    await until(
+      () => customer("/stations/station-1"),
+      (x) =>
+        x.status === 200 &&
+        ["port-a-1", "port-b-1"].every((id) =>
+          x.body.ports?.some(
+            (port) =>
+              port.portId === id && !port.disconnected && port.readyToStart,
+          ),
+        ),
+      "Charger sources have not supplied fresh heartbeat signals",
+    );
     const race = await Promise.all([
       customer("/bookings", { method: "POST", body: bookingBody }),
       other("/bookings", { method: "POST", body: bookingBody }),
@@ -127,7 +121,7 @@ test(
         bookingId,
       );
       assert.equal((await other("/bookings/" + bookingId)).status, 404);
-      beginWindow(bookingId);
+      await beginWindow(bookingId);
       let quote = await customer("/bookings/" + bookingId + "/start-quote");
       assert.equal(quote.status, 200, JSON.stringify(quote));
       if (portId === "port-a-1") {
@@ -163,23 +157,20 @@ test(
       });
       assert.equal(started.status, 202, JSON.stringify(started));
       const sessionId = started.body.sessionId;
-      await until(
+      const charging = await until(
         () => customer("/sessions/" + sessionId),
         (x) => x.body.status === "CHARGING",
         "START not confirmed",
       );
+      assert.equal(charging.body.stopRequested, false);
       if (portId === "port-a-1") {
-        execFileSync("docker", ["compose", "restart", "operations"], {
-          stdio: "pipe",
-        });
+        control("restart", "operations");
         await until(
           () => customer("/sessions/" + sessionId),
           (x) => x.status === 200 && x.body.status === "CHARGING",
           "Session not recovered after restart",
         );
-        execFileSync("docker", ["compose", "stop", "billing"], {
-          stdio: "pipe",
-        });
+        control("stop", "billing");
       }
       await pause(2000);
       assert.equal(
@@ -191,15 +182,14 @@ test(
         ).status,
         202,
       );
-      await until(
+      const completed = await until(
         () => customer("/sessions/" + sessionId),
         (x) => ["COMPLETED", "INTERRUPTED"].includes(x.body.status),
         "Session not finalized",
       );
-      if (portId === "port-a-1")
-        execFileSync("docker", ["compose", "start", "billing"], {
-          stdio: "pipe",
-        });
+      assert.equal(completed.body.canRequestStop, false);
+      assert.equal(completed.body.stopRequested, true);
+      if (portId === "port-a-1") control("start", "billing");
       const invoiceResult = await until(
         () => customer("/sessions/" + sessionId + "/invoice"),
         (x) => x.body.invoiceState === "AVAILABLE",
@@ -218,6 +208,8 @@ test(
         (x) => x.body.invoice?.status === "PAID",
         "Payment not verified",
       );
+      const detail = await customer("/bookings/" + bookingId);
+      assert.equal(detail.body.invoiceState, "AVAILABLE");
       const replay = await customer(
         "/invoices/" + invoice.invoiceId + "/payment-attempts",
         { method: "POST", body: {}, key: paymentKey },
@@ -226,6 +218,12 @@ test(
       const sale = await manager("/operator/sales/" + bookingId);
       assert.equal(sale.status, 200, JSON.stringify(sale));
       assert.equal(sale.body.invoice.status, "PAID");
+      const pdf = "/sessions/" + sessionId + "/invoice/pdf";
+      assert.equal((await other(pdf)).status, 404);
+      for (const result of [await customer(pdf), await manager("/operator/sales/" + bookingId + "/invoice/pdf")]) {
+        assert.equal(result.status, 200, JSON.stringify(result.status === 200 ? {} : result.body));
+        assert.equal(result.body.subarray(0, 5).toString(), "%PDF-");
+      }
       const attempts = await customer(
         "/invoices/" + invoice.invoiceId + "/payment-attempts",
       );
