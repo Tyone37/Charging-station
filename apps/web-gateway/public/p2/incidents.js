@@ -31,6 +31,8 @@ const validations = {
   CONFLICT: "Chứng cứ mâu thuẫn",
 };
 const issueLabels = {
+  SHORT_CIRCUIT: "Ngắn mạch",
+  FIRE: "Cảnh báo cháy",
   MAINTENANCE_BLOCKER: "Phiên hoặc bàn giao đang chặn bảo trì",
   AWAITING_START_PROOF: "Chưa có chứng cứ bắt đầu",
   AWAITING_STOP_PROOF: "Chưa có chứng cứ đã dừng",
@@ -119,9 +121,9 @@ export async function incidents(context) {
   function draw(data) {
     for (const incident of list(data)) {
       const card = u.card(
-        `${stations.find((s) => s.stationId === incident.stationId)?.name || "Trạm sạc"} — ${incident.portId}`,
+        `${stations.find((s) => s.stationId === incident.stationId)?.name || "Trạm sạc"} — ${incident.maintenanceJobId ? issueLabel(incident.kind) : incident.portId}`,
         `${statuses[incident.status] || "Chờ cập nhật"} · ${u.time(incident.createdAt)}`,
-        u.button("Xem và xử lý", () => detail(incident.incidentId), "primary"),
+        u.button(incident.maintenanceJobId ? "Xem sự cố thiết bị" : "Xem và xử lý", () => detail(incident.incidentId), "primary"),
       );
       const tone = statusTone(incident.status);
       card.classList.add(tone.replace(/^is-/, "tone-"));
@@ -159,7 +161,7 @@ export async function incidents(context) {
         );
         const items = list(data);
         if (typeof context.onCountChange === "function" && !u.value(filter, "status")) {
-          const openCount = items.filter((i) => i.status !== "RESOLVED").length;
+          const openCount = data.openCount ?? items.filter((i) => i.status !== "RESOLVED").length;
           context.onCountChange(openCount);
         }
         const digest = JSON.stringify(
@@ -178,7 +180,7 @@ export async function incidents(context) {
       );
       const items = list(data);
       if (typeof context.onCountChange === "function" && !u.value(filter, "status")) {
-        const openCount = items.filter((i) => i.status !== "RESOLVED").length;
+        const openCount = data.openCount ?? items.filter((i) => i.status !== "RESOLVED").length;
         context.onCountChange(openCount);
       }
       lastIncDigest = JSON.stringify(
@@ -201,6 +203,20 @@ export async function incidents(context) {
   async function detail(id) {
     const data = await u.api(`/operator/incidents/${enc(id)}`),
       session = data.session || {};
+    if(data.maintenanceJobId){
+      return u.dialog("Sự cố thiết bị · "+issueLabel(data.kind),
+        u.note(data.reason,data.status!=="RESOLVED"),
+        u.details([
+          ["Trạm",stations.find(s=>s.stationId===data.stationId)?.name || data.stationId],
+          [data.targetType==="PILLAR"?"Trụ":"Cổng",data.targetId],
+          ...(data.portId && data.targetType==="PILLAR"?[["Cổng báo lỗi",data.portId]]:[]),
+          ["Phát hiện",u.time(data.createdAt)],
+          ["Phiếu bảo trì",data.maintenanceJobId],
+          ["Trạng thái",data.restoredAt?"Đã phục hồi · "+u.time(data.restoredAt):"Đang khóa thiết bị"],
+        ]),
+        u.note(data.restoredAt?"Hồ sơ được lưu cùng lịch sử bảo trì.":
+          "Sau khi kiểm tra an toàn, phục hồi thiết bị trong mục Bảo trì. Hồ sơ này sẽ tự cập nhật."));
+    }
     const content = h("div", { class: "p2-list" });
     const reason =
       data.reason && /^[A-Z_]+$/.test(data.reason)
@@ -289,7 +305,7 @@ export async function incidents(context) {
       );
       const canQuickHandover =
         handoverIssues.length > 0 &&
-        (Boolean(session.stoppedAt) || session.status === "START_FAILED");
+        (Boolean(session.endedAt) || session.status === "START_FAILED");
       content.append(
         u.actions(
           canQuickHandover
@@ -356,14 +372,16 @@ export async function incidents(context) {
             "Đã kiểm tra trực tiếp tại cổng, đầu nối trống và an toàn.",
             { maxlength: 500 },
           ),
+          u.check("Tôi đã kiểm tra trực tiếp, xác nhận đã ngắt điện và đầu nối trống", "confirmedFree"),
           u.reason("Xác nhận bàn giao cổng và đóng sự cố"),
         ],
         "Xác nhận & đóng sự cố",
         async (f) => {
+          if (!u.checked(f, "confirmedFree")) throw Error("Cần xác nhận đã kiểm tra trực tiếp trước khi lập biên bản.");
           const reason =
             u.value(f, "reason") || "Xác nhận bàn giao cổng và đóng sự cố";
-          const stoppedMs = data.session?.stoppedAt
-            ? Date.parse(data.session.stoppedAt)
+          const stoppedMs = data.session?.endedAt
+            ? Date.parse(data.session.endedAt)
             : 0;
           const observedAt = new Date(
             Math.max(Date.now(), stoppedMs ? stoppedMs + 1000 : 0),
@@ -445,6 +463,7 @@ export async function incidents(context) {
               u.field("Vị trí kiểm tra", "location"),
               u.check("Đã ngắt cấp điện", "powerOff"),
               u.check("Đầu nối vẫn đang được sử dụng", "connectorOccupied"),
+              u.note("Đã ngắt điện và đã bàn giao là hai việc riêng. Nếu đầu nối vẫn đang được dùng, biên bản này chưa xác nhận được bàn giao."),
               u.field("Nội dung kiểm tra", "note", "", { maxlength: 500 }),
             ]
           : kind === "DEVICE_PROOF_REF"
@@ -609,7 +628,10 @@ export async function incidents(context) {
       u.select("Kết luận", "kind", kinds, "VERIFY_HANDOVER"),
       ...evidence.map((e) =>
         u.check(
-          `Dùng ${evidenceLabel(e.kind)} (${e.evidenceId}) — ${exactInstant(e.observedAt)}`,
+          `Dùng ${evidenceLabel(e.kind)} (${e.evidenceId}) — ${u.time(e.observedAt)}` +
+            (e.kind==="HUMAN_INSPECTION" ? (e.reference?.connectorOccupied===true
+              ? " · Đầu nối vẫn đang được sử dụng" : e.reference?.connectorOccupied===false
+              ? " · Đầu nối đã trống" : " · Chưa rõ trạng thái đầu nối") : ""),
           `evidence:${e.evidenceId}`,
         ),
       ),
@@ -625,19 +647,34 @@ export async function incidents(context) {
       u.reason(),
     ];
     const form = u.form(fields, "Kiểm tra và ghi kết luận", async (f) => {
-      await u.post(`/operator/incidents/${enc(data.incidentId)}/resolve`, {
-        expectedIncidentVersion: data.version,
-        expectedSessionVersion: data.session.version,
-        kind: u.value(f, "kind"),
-        evidenceIds: evidence
-          .filter((e) => u.checked(f, `evidence:${e.evidenceId}`))
-          .map((e) => e.evidenceId),
-        resolvedIssueIds: issues
-          .filter((i) => u.checked(f, `issue:${i.issueId}`))
-          .map((i) => i.issueId),
-        occurredAt: u.vnInstant(u.value(f, "occurredAt")),
-        reason: u.value(f, "reason"),
-      });
+      const selected=evidence.filter(e=>u.checked(f,`evidence:${e.evidenceId}`));
+      const kind=u.value(f,"kind");
+      if(!selected.length) throw Error("Hãy chọn chứng cứ cho kết luận này.");
+      if(kind==="VERIFY_HANDOVER"){
+        if(!data.session.endedAt && data.session.status!=="START_FAILED")
+          throw Error("Chưa có xác nhận dừng phiên. Hãy xác minh dừng sạc trước khi xác nhận bàn giao.");
+        if(selected.every(e=>e.kind==="HUMAN_INSPECTION" && e.reference?.connectorOccupied===true))
+          throw Error("Biên bản đã chọn ghi đầu nối vẫn đang được sử dụng. Hãy kiểm tra lại cổng. Chỉ khi đầu nối đã trống, hãy lập biên bản mới đúng với thực tế và chọn biên bản đó.");
+      }
+      try {
+        await u.post(`/operator/incidents/${enc(data.incidentId)}/resolve`, {
+          expectedIncidentVersion: data.version,
+          expectedSessionVersion: data.session.version,
+          kind,
+          evidenceIds: selected.map(e=>e.evidenceId),
+          resolvedIssueIds: issues
+            .filter((i) => u.checked(f, `issue:${i.issueId}`))
+            .map((i) => i.issueId),
+          occurredAt: u.vnInstant(u.value(f, "occurredAt")),
+          reason: u.value(f, "reason"),
+        });
+      } catch(err) {
+        if(err.code!=="EVIDENCE_REQUIRED") throw err;
+        throw Object.assign(new Error(kind==="VERIFY_HANDOVER"
+          ? "Cần sự kiện bàn giao hoặc biên bản xác nhận đầu nối đã trống tại đúng thời điểm đã chọn."
+          : "Chứng cứ chưa đủ để kết luận. Kiểm tra loại chứng cứ, thời điểm và các vấn đề đã chọn."),
+          {correlationId:err.correlationId});
+      }
       await refresh();
       await detail(data.incidentId);
     });

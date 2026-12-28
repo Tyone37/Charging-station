@@ -223,7 +223,7 @@ export function walletUI({ h, button, api, time, money, notify, showError, loadW
 
   function amountDialog(data, deposit, refund = false, prefill = 0) {
     const min = refund ? 1 : 20000,
-      max = refund ? data.refundable : 5000000,
+      max = refund ? data.refundable : Math.min(5000000,data.topupRemaining ?? 5000000),
       step = refund ? 1 : 1000;
     const amount = h("input", {
       type: "text",
@@ -309,7 +309,7 @@ export function walletUI({ h, button, api, time, money, notify, showError, loadW
           "Tối thiểu ",
           h("strong", { class: "w-em-num w-tabular" }, "20.000 ₫"),
           " · Tối đa ",
-          h("strong", { class: "w-em-num w-tabular" }, "5.000.000 ₫/lần"),
+          h("strong", { class: "w-em-num w-tabular" }, money(max)+" lần này"),
           " · Bước ",
           h("strong", { class: "w-em-num w-tabular" }, "1.000 ₫"),
           ". Hạn mức ",
@@ -370,6 +370,8 @@ export function walletUI({ h, button, api, time, money, notify, showError, loadW
   }
 
   function render(panel, data, deposit, quick) {
+    const room=data.topupRemaining ?? 10000000;
+    const canDeposit=room>=20000;
     if (outsideClickHandler) document.removeEventListener("click", outsideClickHandler);
     if (escKeyHandler) document.removeEventListener("keydown", escKeyHandler);
     if (resizeHandler) window.removeEventListener("resize", resizeHandler);
@@ -538,11 +540,11 @@ export function walletUI({ h, button, api, time, money, notify, showError, loadW
         {
           type: "button",
           class: "w-hero-cta",
-          disabled: !data.ready,
+          disabled: !data.ready || !canDeposit,
           onclick: () => amountDialog(data, deposit, false),
         },
         symbol("deposit"),
-        "Nạp tiền",
+        canDeposit ? "Nạp tiền" : "Đã chạm hạn mức",
       );
       const refundBtn = h(
         "button",
@@ -651,11 +653,16 @@ export function walletUI({ h, button, api, time, money, notify, showError, loadW
       showDebtPage(0);
 
       const missing = totalDue - data.balance;
+      const limited = missing>0 && Math.max(20000,Math.ceil(missing/1000)*1000)>room;
+      const direct = limited && data.ready && count===1 && totalDue>=20000;
       const topup = Math.min(5000000, Math.max(20000, Math.ceil(missing / 1000) * 1000));
       const batchAction = fresh || closed
         ? h("button", { type: "button", class: "w-btn sm", onclick: () => security(closed ? "reactivate" : "activate") }, closed ? "Kích hoạt lại ví" : "Kích hoạt ví để thanh toán")
         : !active
           ? null
+          : limited
+            ? direct ? h("button",{type:"button",class:"w-btn primary sm",
+                onclick:()=>viewSession(data.debts[0].sessionId)},"Thanh toán qua thẻ") : null
           : missing > 0
             ? h(
                 "button",
@@ -682,6 +689,9 @@ export function walletUI({ h, button, api, time, money, notify, showError, loadW
           h(
             "p",
             { class: "w-due-shortage" },
+            limited ? "Ví thiếu "+money(missing)+". Hạn mức nạp còn lại không đủ. "+
+              (direct ? "Chọn Stripe Test để trả toàn bộ "+money(totalDue)+" bằng thẻ. Số dư ví giữ nguyên."
+                : data.ready ? "Mở từng hóa đơn để xem phương thức thanh toán khả dụng." : "Stripe Test chưa sẵn sàng.") :
             "Còn thiếu " +
               money(missing) +
               (missing > 5000000 ? ". Tối đa 5.000.000 ₫ mỗi lần." : ". Nạp tối thiểu 20.000 ₫, theo bước 1.000 ₫.") +
@@ -1277,7 +1287,7 @@ export function walletUI({ h, button, api, time, money, notify, showError, loadW
     resizeHandler = () => updateSegUI();
     window.addEventListener("resize", resizeHandler);
 
-    if (active && quick) amountDialog(data, deposit, false, quick);
+    if (active && quick && canDeposit && quick<=room) amountDialog(data, deposit, false, quick);
   }
 
   return { render, authorize, payAll };

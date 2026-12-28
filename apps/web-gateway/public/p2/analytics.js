@@ -1,5 +1,5 @@
 import { ui } from "./common.js";
-import { liveBalance } from "./live-balance.js?v=4";
+import { liveBalance } from "./live-balance.js?v=7";
 import { renderPagination } from "../pagination.js";
 
 const svgEl = (tag, attrs = {}, ...children) => {
@@ -43,6 +43,8 @@ export async function analytics(context) {
         : v.toLocaleString("vi-VN", { maximumFractionDigits: 2 }) + "%";
 
   let currentWindow = "2h";
+  let trendWindow = null;
+  let refreshId = 0;
   const windowDefs = [
     ["2h", "2 giờ (trực tiếp)"],
     ["24h", "24 giờ"],
@@ -415,7 +417,33 @@ export async function analytics(context) {
     );
   }
 
-  function buildTimelineCard(timeline = [], winLabel = "") {
+  function buildTimelineCard(data, dashboard) {
+    const timeline = data.revenueTimeline || [];
+    const winLabel = data.windowLabel;
+    const picker = h("select", {"aria-label":"Thời gian xu hướng doanh thu",style:"width:auto;max-width:100%"},
+      h("option",{value:""},"Theo bộ lọc chung"),
+      windowDefs.map(([key,label])=>h("option",{value:key},label)));
+    picker.value=trendWindow || "";
+    const error=h("span",{role:"status",class:"muted"});
+    picker.onchange=async()=>{
+      const next=picker.value;
+      picker.disabled=true;
+      error.textContent="Đang tải…";
+      try {
+        const result=!next || next===currentWindow ? dashboard :
+          await u.api("/operator/analytics/utilization?window="+encodeURIComponent(next));
+        if(!picker.isConnected)return;
+        trendWindow=next || null;
+        tooltip.hidden=true;
+        const replacement=buildTimelineCard(result,dashboard);
+        card.replaceWith(replacement);
+        replacement.querySelector("select").focus({preventScroll:true});
+      } catch {
+        picker.value=trendWindow || "";
+        picker.disabled=false;
+        error.textContent="Không tải được xu hướng. Vui lòng thử lại.";
+      }
+    };
     const w = 640;
     const ht = 210;
     const padL = 48;
@@ -485,13 +513,14 @@ export async function analytics(context) {
       });
     }
 
-    return h(
+    const card = h(
       "section",
       { class: "analytics-chart-card analytics-chart-full" },
       h(
         "div",
         { class: "analytics-chart-head" },
         h("div", {}, h("h3", {}, `Xu hướng doanh thu · ${winLabel}`), h("p", { class: "muted" }, "Rê chuột vào từng điểm để xem chi tiết doanh thu thực tế và dự kiến")),
+        picker,error,
         h(
           "div",
           { class: "chart-legend" },
@@ -501,21 +530,26 @@ export async function analytics(context) {
       ),
       svg,
     );
+    return card;
   }
 
   async function refresh() {
+    const request=++refreshId;
     details.replaceChildren();
     revenueHeroWrap.replaceChildren();
     kpiWrap.replaceChildren();
     chartsWrap.replaceChildren();
     stationPager.hidden = true;
     await u.load(stationListWrap, async () => {
-      const data = await u.api(`/operator/analytics/utilization?window=${encodeURIComponent(currentWindow)}`);
+      const getWindow=key=>u.api("/operator/analytics/utilization?window="+encodeURIComponent(key));
+      const [data,trend]=await Promise.all([getWindow(currentWindow),
+        trendWindow && trendWindow!==currentWindow ? getWindow(trendWindow).catch(()=>null) : null]);
+      if(request!==refreshId)return;
+      if(!trend && trendWindow!==currentWindow)trendWindow=null;
       const s = data.summary || {};
       const th = data.thresholds || { highPct: 60, lowPct: 15, waitlistHigh: 1 };
       const cachedStations = data.stations || [];
       live.stations(cachedStations);
-      const timeline = data.revenueTimeline || [];
       const winLabel = data.windowLabel || "2 giờ (trực tiếp)";
       const time = new Date(data.generatedAt).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
       details.textContent =
@@ -561,7 +595,7 @@ export async function analytics(context) {
       chartsWrap.replaceChildren(
         buildRevenueBarsCard(cachedStations),
         buildDonutCard(s, cachedStations),
-        buildTimelineCard(timeline, winLabel),
+        buildTimelineCard(trend || data, data),
       );
 
       if (!cachedStations.length) {

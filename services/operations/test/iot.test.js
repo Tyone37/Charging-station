@@ -5,10 +5,12 @@ import { installIoT } from "../src/iot.js";
 
 test("fire telemetry locks port, alerts recipients once and rejects wrong token", async t=>{
  let open=false,jobs=0,locked=false;
+ const alarms=[];
  const notices=[];
  const c={
   query:async()=>{},beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release(){},
-  execute:async(sql)=>{
+  execute:async(sql,args)=>{
+   if(sql.startsWith("INSERT INTO device_incident"))alarms.push(args.slice(1));
    if(sql.startsWith("SELECT * FROM port"))return [[{port_id:"p",station_id:"st"}]];
    if(sql.startsWith("SELECT * FROM iot_telemetry"))return [[{fire_open:open}]];
    if(sql.startsWith("SELECT s.*"))return [[{session_id:"s",customer_id:"customer"}]];
@@ -34,17 +36,18 @@ test("fire telemetry locks port, alerts recipients once and rejects wrong token"
  open=false;notices.length=0;
  for(let i=0;i<2;i++)assert.equal((await send("secret",{type:"TELEMETRY",shortPending:true})).status,200);
  assert.equal(jobs,2);assert.equal(notices.length,3);assert(notices.every(n=>n.kind==="SHORT_CIRCUIT_SIMULATED"));
+ assert.deepEqual(alarms,[["FIRE","p"],["SHORT_CIRCUIT","p"]]);
 });
 
 test("fire/short on a port belonging to a pillar disables the entire pillar", async t=>{
  let open=false,pillarLocked=false,jobTargetType=null;
- const notices=[];
+ const notices=[],stops=[];
  const c={
   query:async()=>{},beginTransaction:async()=>{},commit:async()=>{},rollback:async()=>{},release(){},
   execute:async(sql)=>{
    if(sql.startsWith("SELECT * FROM port"))return [[{port_id:"p1",station_id:"st",pillar_id:"pil-1",label:"Cổng 1"}]];
    if(sql.startsWith("SELECT * FROM iot_telemetry"))return [[{fire_open:open}]];
-   if(sql.startsWith("SELECT s.*"))return [[{session_id:"s1",customer_id:"cust-1"},{session_id:"s2",customer_id:"cust-2"}]];
+   if(sql.startsWith("SELECT s.*"))return [[{session_id:"s1",customer_id:"cust-1",started_at:new Date(),source_id:"charger-a"},{session_id:"s2",customer_id:"cust-2",started_at:new Date(),source_id:"charger-b"}]];
    if(sql.startsWith("SELECT account_id"))return [[{account_id:"manager"}]];
    if(sql.includes("SET fire_open=TRUE"))open=true;
    if(sql.startsWith("UPDATE pillar SET service_status='OUT_OF_SERVICE'"))pillarLocked=true;
@@ -53,7 +56,7 @@ test("fire/short on a port belonging to a pillar disables the entire pillar", as
   },
  };
  const app=express();app.use(express.json());
- installIoT(app,{pool:{getConnection:async()=>c},now:()=>Date.now(),smart:{notify:async(_c,n)=>notices.push(n)}},{
+ installIoT(app,{queueCommand:async(_c,s,kind,reason)=>stops.push([s.source_id,kind,reason]),pool:{getConnection:async()=>c},now:()=>Date.now(),smart:{notify:async(_c,n)=>notices.push(n)}},{
   IOT_DEVICES_JSON:JSON.stringify({dev:{token:"secret",portId:"p1",adminAccountIds:["admin"]}}),
  });
  app.use((err,req,res,next)=>res.status(err.status||401).json({error:err.message}));
@@ -63,6 +66,7 @@ test("fire/short on a port belonging to a pillar disables the entire pillar", as
  });
  assert.equal(res.status,200);
  assert.equal(pillarLocked,true);
+ assert.deepEqual(stops,[["charger-a","STOP","DEVICE_FAULT"],["charger-b","STOP","DEVICE_FAULT"]]);
  assert.equal(jobTargetType,"PILLAR");
  assert.deepEqual(notices.map(n=>n.accountId).sort(),["admin","cust-1","cust-2","manager"]);
 });

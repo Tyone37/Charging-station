@@ -1090,29 +1090,35 @@ export async function openOpsStationEditor(u, stationId, { apiPrefix = "/operato
 
       const stationJobs = (cfg.activeJobs || []).filter((j) => j.state !== "RESTORED");
 
+      const stationJob=stationJobs.find(j=>j.targetType==="STATION" && j.targetId===cfg.stationId);
+      const feedback=h("div",{hidden:""});
+      function restoreButton(label,job,path,version) {
+        if(job && !["ACTIVE","OUT_OF_SERVICE"].includes(job.state))
+          return u.note("Đang chờ kết thúc phiên và xác nhận từ thiết bị.");
+        return u.button(label,async()=>{
+          if(!window.confirm("Bạn đã kiểm tra thiết bị và xác nhận đủ điều kiện an toàn để phục vụ lại?")) return;
+          feedback.hidden=true;
+          try {
+            await u.post(endpoint(job ? "/maintenance/"+enc(job.jobId)+"/restore" : path),{
+              expectedVersion:job ? job.version : version,
+              reason:"Phục hồi từ bản đồ vận hành sau khi kiểm tra thiết bị",
+            });
+          } catch(err) {
+            feedback.hidden=false;
+            u.showError(err,feedback);
+            if(err.code==="EVIDENCE_REQUIRED") feedback.append(u.note("Kiểm tra các phiên và lệnh đang chờ trên trụ. Sau khi phiên kết thúc và sự cố được xử lý, hãy kiểm tra lại trạng thái."));
+            feedback.scrollIntoView({block:"nearest"});
+            return;
+          }
+          u.notify("Đã phục hồi. Các hồ sơ bảo trì khác vẫn được áp dụng.","success");
+          await loadAndRender();
+          if(onChanged) await onChanged();
+        },"primary small");
+      }
+
       const statusBar = u.actions(
         cfg.serviceStatus !== "AVAILABLE"
-          ? u.button(
-              "Kích hoạt phục vụ lại trạm",
-              async () => {
-                const job = stationJobs.find((j) => j.targetType === "STATION" && j.targetId === cfg.stationId);
-                if (job) {
-                  await u.post(endpoint(`/maintenance/${enc(job.jobId)}/restore`), {
-                    expectedVersion: job.version,
-                    reason: "Phục hồi trạm từ bản đồ vận hành",
-                  });
-                } else {
-                  await u.post(endpoint(`/stations/${enc(cfg.stationId)}/activate`), {
-                    expectedVersion: cfg.configVersion,
-                    reason: "Kích hoạt lại trạm từ bản đồ vận hành",
-                  });
-                }
-                u.notify("Đã khôi phục hoạt động trạm.", "success");
-                if (onChanged) await onChanged();
-                await loadAndRender();
-              },
-              "primary small",
-            )
+          ? restoreButton("Kích hoạt phục vụ lại trạm",stationJob,`/stations/${enc(cfg.stationId)}/activate`,cfg.configVersion)
           : u.button(
               "Đưa trạm vào bảo trì",
               () =>
@@ -1229,30 +1235,7 @@ export async function openOpsStationEditor(u, stationId, { apiPrefix = "/operato
                       ),
                     "secondary small",
                   )
-                : u.button(
-                    "Phục hồi",
-                    async () => {
-                      try {
-                        if (ptJob) {
-                          await u.post(endpoint(`/maintenance/${enc(ptJob.jobId)}/restore`), {
-                            expectedVersion: ptJob.version,
-                            reason: "Khôi phục cổng từ bản đồ vận hành",
-                          });
-                        } else {
-                          await u.post(endpoint(`/ports/${enc(pt.portId)}/activate`), {
-                            expectedVersion: pt.version,
-                            reason: "Kích hoạt cổng từ bản đồ vận hành",
-                          });
-                        }
-                        u.notify("Đã khôi phục cổng sạc.", "success");
-                        if (onChanged) await onChanged();
-                        await loadAndRender();
-                      } catch (err) {
-                        u.showError(err);
-                      }
-                    },
-                    "primary small",
-                  ),
+                : restoreButton("Phục hồi",ptJob,`/ports/${enc(pt.portId)}/activate`,pt.version),
             ),
           );
         });
@@ -1313,30 +1296,7 @@ export async function openOpsStationEditor(u, stationId, { apiPrefix = "/operato
                     ),
                   "secondary small",
                 )
-              : u.button(
-                  "Phục hồi trụ",
-                  async () => {
-                    try {
-                      if (plJob) {
-                        await u.post(endpoint(`/maintenance/${enc(plJob.jobId)}/restore`), {
-                          expectedVersion: plJob.version,
-                          reason: "Khôi phục trụ từ bản đồ vận hành",
-                        });
-                      } else {
-                        await u.post(endpoint(`/pillars/${enc(pl.pillarId)}/activate`), {
-                          expectedVersion: pl.version,
-                          reason: "Kích hoạt trụ từ bản đồ vận hành",
-                        });
-                      }
-                      u.notify("Đã khôi phục trụ sạc.", "success");
-                      if (onChanged) await onChanged();
-                      await loadAndRender();
-                    } catch (err) {
-                      u.showError(err);
-                    }
-                  },
-                  "primary small",
-                ),
+              : restoreButton("Phục hồi trụ",plJob,`/pillars/${enc(pl.pillarId)}/activate`,pl.version),
             pl.serviceStatus === "AVAILABLE"
               ? u.button(
                   "Tạm ngừng trụ",
@@ -1370,34 +1330,20 @@ export async function openOpsStationEditor(u, stationId, { apiPrefix = "/operato
             h("span", { class: "muted", style: "font-size:.82rem" }, `Mã trạm: ${cfg.code} · Phiên bản ${cfg.configVersion}`),
           ),
           statusBar,
+          feedback,
           stationJobs.length
             ? h(
                 "div",
                 { class: "ops-editor-jobs" },
                 h("strong", {}, `Hồ sơ bảo trì / tạm ngừng đang mở (${stationJobs.length})`),
+                u.button("Kiểm tra lại trạng thái",loadAndRender,"secondary small"),
                 ...stationJobs.map((j) =>
                   h(
                     "div",
                     { class: "ops-editor-job-row" },
                     h("span", {}, `${j.targetType} · ${j.state} — ${j.reason}`),
                     ["ACTIVE", "OUT_OF_SERVICE"].includes(j.state)
-                      ? u.button(
-                          "Phục hồi",
-                          async () => {
-                            try {
-                              await u.post(endpoint(`/maintenance/${enc(j.jobId)}/restore`), {
-                                expectedVersion: j.version,
-                                reason: "Phục hồi từ bản đồ vận hành",
-                              });
-                              u.notify("Đã phục hồi thiết bị.", "success");
-                              if (onChanged) await onChanged();
-                              await loadAndRender();
-                            } catch (err) {
-                              u.showError(err);
-                            }
-                          },
-                          "primary small",
-                        )
+                      && j!==stationJob ? restoreButton(j.targetType==="PILLAR"?"Phục hồi trụ":"Phục hồi cổng",j)
                       : null,
                   ),
                 ),

@@ -120,6 +120,7 @@ export async function migrate(pool) {
       "012-fix-report-collation.sql",
       "013-iot-card-status.sql",
       "014-power-plan.sql",
+      "015-device-incident.sql",
     ]) {
       const sql = await readFile(
         new URL(`../migrations/${file}`, import.meta.url),
