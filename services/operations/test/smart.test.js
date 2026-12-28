@@ -70,6 +70,10 @@ test("analytics uses weekly port hours, preserves Wh and excludes stations witho
   ];
   const report = new SmartFeatures({
     now: () => Date.UTC(2026, 11, 25),
+    revenue: async (_,ids,from,to,count) => {
+      assert.deepEqual(ids,["a","b","c"]);
+      return new Map([["a",{paid:"500",debt:"900",billed:"1400",buckets:["200",...Array(count-1).fill("0")]}]]);
+    },
     pool: { execute: async sql => sql.includes("FROM power_plan")
       ? [[{payload:{summary:[{stationId:"a",allocated:3000,limit:6000,reserved:0}]}}]]
       : [entries] },
@@ -86,7 +90,15 @@ test("analytics uses weekly port hours, preserves Wh and excludes stations witho
   assert.equal(stations[1].loadCategory, "OVERLOADED");
 
   const live = await report.utilizationAnalytics({ role: "ADMIN", id: "admin" }, { window: "2h" });
+  const demo = await report.utilizationAnalytics({role:"ADMIN",id:"admin"}, {window:"2h",loadMode:"demo"});
+  assert.deepEqual(demo.thresholds,{lowPct:2,highPct:10,waitlistHigh:1});
+  assert.equal(demo.summary.totalActualRevenueVnd,live.summary.totalActualRevenueVnd);
   assert.equal(live.window, "2h");
+  assert.equal(live.summary.totalActualRevenueVnd,500);
+  assert.equal(live.summary.totalDebtVnd,900);
+  assert.equal(live.summary.totalBilledVnd,1400);
+  assert.equal(live.summary.totalWindowActualRevenueVnd,200);
+  assert.deepEqual(live.revenueTimeline.map(t=>t.actualVnd),[200,0,0,0]);
   assert.equal(live.stations[0].capacityMinutes, 240);
   assert.equal(Array.isArray(live.revenueTimeline), true);
   assert.equal(live.revenueTimeline.length, 4);
@@ -153,4 +165,15 @@ test("deleteCustomerReport enforces responded-only rule and deleteNotification/c
   const clearAll = await smart.clearNotifications({ id: "u1", role: "CUSTOMER" }, { all: true });
   assert.equal(clearAll.body.cleared, true);
   assert.equal(deletedSql.at(-1).sql.includes("is_read=TRUE"), false);
+});
+
+test("demo load thresholds preserve utilization, unknown capacity and queue priority",()=>{
+  const category=(utilizationPct,waitlistCount=0)=>classifyStationLoad({utilizationPct,waitlistCount,demo:true}).loadCategory;
+  assert.equal(category(null),"UNKNOWN");
+  assert.equal(category(1.99),"UNDERUTILIZED");
+  assert.equal(category(2),"BALANCED");
+  assert.equal(category(6.25),"BALANCED");
+  assert.equal(category(10),"OVERLOADED");
+  assert.equal(category(0,1),"OVERLOADED");
+  assert.equal(classifyStationLoad({utilizationPct:6.25,waitlistCount:0}).loadCategory,"UNDERUTILIZED");
 });
