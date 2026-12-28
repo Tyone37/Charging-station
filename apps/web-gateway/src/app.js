@@ -24,6 +24,10 @@ function tokenFrom(req) {
   return value && /^[A-Za-z0-9_-]{1,200}$/.test(value) ? value : null;
 }
 const operationsRoutes = [
+  ["GET", /^\/admin\/rfid\/requests$/],
+  ["POST", /^\/admin\/rfid\/reset-lost$/],
+  ["GET", /^\/my-card$/],
+  ["POST", /^\/my-card\/(request|design|activate|lock|unlock|lost)$/],
   ["GET", /^\/iot\/monitor$/],
   ["GET", /^\/iot\/output\/[\w-]+$/],
   ["GET", /^\/ports\/[^/]+\/walk-in-quote$/],
@@ -580,9 +584,12 @@ export function createApp({
       return error(req, res, 403, "ACCESS_DENIED", "Tài khoản không có quyền thực hiện thao tác này.");
     if (req.method === "POST" && suffix === "/operator/stations" && !canCreateStation(req.user))
       return error(req, res, 403, "ACCESS_DENIED", "Chưa được cấp quyền tạo trạm.");
-    if (suffix === "/wallet/security" && ["activate","reactivate","reset","unlock"].includes(req.body?.action)) {
+    if (suffix.startsWith("/my-card") && req.user.role!=="CUSTOMER")
+      return error(req,res,403,"ACCESS_DENIED","Chỉ khách hàng được quản lý thẻ cá nhân.");
+    if (["/my-card/activate","/my-card/unlock"].includes(suffix) ||
+        (suffix === "/wallet/security" && ["activate","reactivate","reset","unlock"].includes(req.body?.action))) {
       const check = await upstream("identity","/internal/v1/reauth",{
-        method:"POST", headers:context(req,req.user),body:{password:req.body.password}
+        method:"POST", headers:context(req,req.user),body:{password:req.body?.password}
       });
       if(check.status!==200 || !check.body?.verified)
         return error(req,res,check.status===429?429:403,"REAUTH_FAILED",check.body?.message || "Không thể xác nhận mật khẩu.");
@@ -703,6 +710,8 @@ export function createApp({
           const data = await routeFetch("/table/v1/driving/" + points + "?sources=0&annotations=distance,duration");
           batch.forEach((s,i) => {
             const meters=data.distances[0][i+1];
+            s.straightLineKm = s.distanceKm;
+            s.originOffsetM = Math.round(data.sources?.[0]?.distance ?? 0);
             s.distanceKm = Number.isFinite(meters) ? meters/1000 : null;
             s.drivingMinutes = data.durations[0][i+1] / 60;
           });

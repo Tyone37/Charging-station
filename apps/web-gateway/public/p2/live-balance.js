@@ -1,3 +1,4 @@
+import { updateReadout } from "../live-readout.js";
 const colors=["#009b83","#5275d6","#e49c31","#a363c3","#e36e60","#48869a"];
 const fmt=n=>n.toLocaleString("vi-VN",{maximumFractionDigits:3});
 const kw=n=>fmt(n/1000)+" kW";
@@ -103,7 +104,7 @@ export function liveBalance(u) {
       const ids=[...new Set([...instanceIds,...samples.flatMap(s=>Object.keys(s.values))])].sort();
       const totals=Object.fromEntries(ids.map(id=>[id,samples.reduce((n,s)=>n+(s.values[id]||0),0)]));
       const total=sum(totals);
-      rr.replaceChildren(box("metric",h("strong",{},total),"lượt chuyển tiếp"),
+      updateReadout(rr,box("metric",h("strong",{},total),"lượt chuyển tiếp"),
         plot(samples,ids,{},Math.max(2,...samples.map(s=>sum(s.values))),fmt),
         legend(ids,{},id=>totals[id]+" lượt · "+(total?Math.round(totals[id]*100/total):0)+"%"+(active.includes(id)?"":" · ngắt")),
         note("Mỗi cột là 3 giây. Rê chuột lên cột để xem chi tiết."));
@@ -139,7 +140,7 @@ export function liveBalance(u) {
       missing && note("Chưa có dữ liệu A/B để tính tổng trạm."),
       hasEsp && note("Trạm dành riêng "+kw(reserved)+" cho ESP32. Phần màu cam chỉ tính khi đang sạc, theo công suất định mức.")
     ];
-    power.replaceChildren(...sections.filter(Boolean));
+    updateReadout(power,...sections.filter(Boolean));
   }
   async function readPower(){
     if(!select.value)return;

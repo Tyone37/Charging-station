@@ -2002,6 +2002,21 @@ body:has(#notif-drawer:not([hidden])) .notif-toast-stack {
   color: color-mix(in srgb, var(--status-color) 65%, var(--ink));
 }
 .notif-symbol .ui-icon { width: 19px; height: 19px; }
+.notif-symbol[data-card-icon] {
+  --tone:#087e89;
+  color:white;
+  background:linear-gradient(145deg,color-mix(in srgb,var(--tone) 89%,white),var(--tone) 52%,color-mix(in srgb,var(--tone) 78%,black));
+  box-shadow:inset 0 1px 1px #ffffff55,0 3px 8px color-mix(in srgb,var(--tone) 27%,transparent);
+}
+.notif-symbol[data-card-icon="rfid-new"] {--tone:#00796c}
+.notif-symbol[data-card-icon="rfid-replace"] {--tone:#315aca}
+.notif-symbol[data-card-icon="rfid-unlink"] {--tone:#c33054}
+.notif-symbol[data-card-icon="rfid-disabled"] {--tone:#b6420a}
+.notif-symbol[data-card-icon="rfid-enabled"] {--tone:#137743}
+.notif-symbol[data-card-icon="rfid-schedule"] {--tone:#7542be}
+:root[data-theme="dark"] .notif-symbol[data-card-icon] {
+  outline:1px solid color-mix(in srgb,var(--tone) 58%,white);
+}
 .notif-toast-close {
   flex: 0 0 auto;
   width: 26px;

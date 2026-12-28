@@ -1,5 +1,5 @@
 import { ui } from "./common.js";
-import { liveBalance } from "./live-balance.js?v=7";
+import { liveBalance } from "./live-balance.js?v=8";
 import { renderPagination } from "../pagination.js";
 
 const svgEl = (tag, attrs = {}, ...children) => {

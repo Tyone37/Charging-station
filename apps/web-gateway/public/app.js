@@ -10,16 +10,18 @@ import {walletUI,walletAdmin} from "./wallet.js?v=11";
 import { sessionControls } from "./session-controls.js";
 import { ui as managementUI } from "./p2/common.js";
 import { accounts } from "./p2/accounts.js";
-import { rfidCards } from "./p2/rfid.js?v=3";
-import { stations as configureStations } from "./p2/stations.js?v=map9";
-import { stationStatusMap } from "./p2/station-map.js?v=11";
+import { rfidCards } from "./p2/rfid.js?v=8";
+import { updateReadout } from "./live-readout.js";
+import { myCard,cardFace,leaveCardPage } from "./my-card.js?v=8";
+import { stations as configureStations } from "./p2/stations.js?v=map11";
+import { stationStatusMap } from "./p2/station-map.js?v=12";
 import { maintenance } from "./p2/maintenance.js?v=5";
 import { collections } from "./p2/collections.js";
 import { audit } from "./p2/audit.js";
 import { reconcileAttempt } from "./p2/reconciliation.js";
-import { analytics } from "./p2/analytics.js?v=13";
+import { analytics } from "./p2/analytics.js?v=14";
 import { ratings, ratingForm, ratingSummary } from "./p2/ratings.js?v=4";
-import { renderStationsMap, focusStationOnMap, stationPhotoUrl, directionsUrl, formatDistance, showNearestRoute, clearDrivingRoute } from "./map-view.js?v=status6";
+import { renderStationsMap, focusStationOnMap, stationPhotoUrl, directionsUrl, formatDistance, showNearestRoute, clearDrivingRoute } from "./map-view.js?v=status7";
 import { renderPagination } from "./pagination.js";
 const $ = (selector) => document.querySelector(selector);
 const state = {
@@ -64,7 +66,12 @@ async function refreshNavBadges() {
       const openInc = (iData.items || []).filter((i) => i.status !== "RESOLVED").length;
       const openRep = (rData.items || []).filter((r) => r.status !== "RESOLVED").length;
       setTabBadge("maintenance", openMaint + openInc + openRep);
+    } else if (user.role === "ADMIN") {
+      const requests=await api("/admin/rfid/requests");
+      if(state.user===user)setTabBadge("rfid",requests.items.length);
     } else if (user.role === "CUSTOMER") {
+      const card=await api("/my-card").catch(()=>null);
+      if(card && state.user===user)setTabBadge("mycard",card.status==="PENDING_ACTIVATION"?1:0);
       const bData = await api("/bookings").catch(() => ({ items: [] }));
       if (state.user !== user) return;
       const activeBookings = (bData.items || []).filter((b) =>
@@ -186,7 +193,7 @@ const messages = {
     "Dịch vụ tạm thời chưa sẵn sàng. Thử lại sẽ dùng cùng mã yêu cầu để tránh lặp thao tác.",
   LOGIN_THROTTLED: "Đăng nhập sai quá 5 lần. Vui lòng thử lại sau 15 phút.",
   RFID_DISABLED:
-    "Thẻ RFID của tài khoản đang bị vô hiệu hóa. Vui lòng liên hệ quản trị viên.",
+    "Thẻ chưa hoạt động. Mở Thẻ của tôi để kiểm tra trạng thái hoặc kích hoạt.",
   PORT_BUSY:
     "Cổng đang có phiên sạc, không thể ghép thẻ lúc này.",
   READER_ALARM:
@@ -220,7 +227,7 @@ function icon(name) {
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("focusable", "false");
   const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
-  use.setAttribute("href", `./assets/icons.svg#${name}`);
+  use.setAttribute("href", `./assets/icons.svg?v=rfid1#${name}`);
   svg.append(use);
   return svg;
 }
@@ -460,6 +467,8 @@ function signOutView() {
   document.querySelectorAll(".fund-dialog").forEach(d=>d.close());
   clearTimeout(walletTimer);
   $("#wallet-panel").replaceChildren();
+  $("#mycard-panel").replaceChildren();
+  document.querySelector(".rfid-scenery")?.remove();
   for (const key of Object.keys(managementScreens)) {
     $(`#${key}-body`)?.replaceChildren();
   }
@@ -518,7 +527,7 @@ async function signInView(user) {
             "maintenance",
             "collections",
           ]
-        : ["explore", "bookings", "wallet"],
+        : ["explore", "bookings", "wallet", "mycard"],
   );
   document.querySelectorAll("[data-tab]").forEach((el) => {
     el.hidden = !allowedTabs.has(el.dataset.tab);
@@ -543,7 +552,7 @@ async function signInView(user) {
   void refreshNavBadges();
 }
 const destinations = {
-  wallet: "Ví", wallets:"Quản lý ví",
+  wallet: "Ví", mycard:"Thẻ", wallets:"Quản lý ví",
   explore: "Tìm trạm", bookings: "Lượt đặt", operator: "Giá", sales: "Tra cứu",
   configuration: "Trạm", maintenance: "Bảo trì & Sự cố",
   collections: "Tổng thu", accounts: "Tài khoản", rfid: "Thẻ RFID", audit: "Nhật ký",
@@ -672,6 +681,9 @@ async function loadWallet() {
 async function switchTab(name) {
   if (!allowedTabs.has(name)) return;
   const previousTab = state.tab;
+  document.querySelector(".card-flight")?.remove();
+  const leavingCard=previousTab==="mycard" && name!=="mycard";
+  if(leavingCard) leaveCardPage($("#mycard-panel"),$('.tabs [data-tab="mycard"] .nav-art'));
   if (previousTab && previousTab !== name && managementScreens[previousTab]) {
     $(`#${previousTab}-body`)?.replaceChildren();
   }
@@ -690,9 +702,20 @@ async function switchTab(name) {
   document.querySelectorAll(".panel").forEach((el) => {
     el.hidden = el.id !== `${name}-panel`;
   });
+  if(leavingCard && !matchMedia("(prefers-reduced-motion: reduce)").matches){
+    document.getElementById(name+"-panel")?.animate([
+      {opacity:0,transform:"translateY(28px) scale(.97)",transformOrigin:"top center"},
+      {opacity:1,transform:"none",transformOrigin:"top center"}
+    ],{duration:480,easing:"cubic-bezier(.2,.8,.24,1)"});
+  }
   if (name === "explore") await searchStations();
   else if (name === "bookings") await loadBookings();
   else if (name === "wallet") await loadWallet();
+  else if (name === "mycard") {
+    const target=h("div",{},"Đang tải thẻ…");
+    $("#mycard-panel").replaceChildren(target);
+    await myCard({...managementContext(target), icon, confirmAction, showSuccess});
+  }
   else if (name === "operator") await loadOperator();
   else if (name === "sales") await loadSales();
   else if (managementScreens[name]) {
@@ -1021,6 +1044,7 @@ function searchTimes() {
   return { startAt, endAt };
 }
 let stationRequest = 0;
+let orderByRoad = false;
 async function searchStations(more = false) {
   const request = ++stationRequest;
   clearDrivingRoute();
@@ -1028,6 +1052,7 @@ async function searchStations(more = false) {
   try {
     if (!more) {
       state.stationCursor = null;
+      $("#distance-order").hidden = true;
       $("#nearest-station").hidden = true;
       $("#nearest-card").replaceChildren();
       $("#other-heading").hidden = true;
@@ -1065,8 +1090,6 @@ async function searchStations(more = false) {
     const lngNum = Number(params.get("lng"));
     const origin = [latNum, lngNum];
     state.mapStations = [...(state.mapStations || []), ...items.map(s => ({ ...s, origin }))];
-    const nearest = state.mapStations.find(s => s.availablePorts > 0);
-    const others = state.mapStations.filter(s => s !== nearest);
     const mapCenter =
       !state.showAllStations && Number.isFinite(latNum) && Number.isFinite(lngNum)
         ? [latNum, lngNum]
@@ -1076,179 +1099,199 @@ async function searchStations(more = false) {
       center: mapCenter,
     });
     if(request!==stationRequest)return;
-    const routeButton = $("#resume-route");
-    routeButton.hidden = !nearest?.origin;
-    routeButton.onclick = () => {
-      $("#stations-map-wrap").scrollIntoView({block:"center"});
-      void showNearestRoute(nearest);
-    };
-    const renderStationCard = (station) => {
-      const hasDemo = Boolean(station.hasHardwareDemo);
-      const pillSummary = station.pillarsSummary;
-      let statusClass = "is-ok";
-      let statusText = "";
-      if (
-        station.serviceStatus === "FIRE" ||
-        station.serviceStatus === "SHORT_CIRCUIT" ||
-        station.serviceStatus === "OUT_OF_SERVICE" ||
-        station.faultKind === "FIRE" ||
-        station.faultKind === "SHORT_CIRCUIT"
-      ) {
-        statusClass = "is-off";
-        statusText = "Tạm ngừng phục vụ";
-      } else if (station.serviceStatus === "MAINTENANCE") {
-        statusClass = "is-off";
-        statusText = "Đang bảo trì";
-      } else if (station.availablePorts === 0 && station.totalPorts > 0) {
-        statusClass = "is-warn";
-        statusText = "Đang kín cổng";
-      } else {
-        statusText = station.totalPorts
-          ? `${station.availablePorts}/${station.totalPorts} cổng khả dụng`
-          : `${station.availablePorts} cổng khả dụng`;
-        if (pillSummary?.maintenance > 0) {
-          statusText += ` · ${pillSummary.maintenance} trụ bảo trì`;
-        } else if ((pillSummary?.outOfService || 0) + (pillSummary?.fault || 0) > 0) {
-          statusText += ` · ${(pillSummary?.outOfService || 0) + (pillSummary?.fault || 0)} trụ tạm ngừng`;
+    const renderResults = () => {
+      const distance = s => orderByRoad ? s.distanceKm : (s.straightLineKm ?? s.distanceKm);
+      const sorted = [...state.mapStations].sort((a,b)=>distance(a)-distance(b) || a.distanceKm-b.distanceKm);
+      const nearest = sorted.find(s => s.availablePorts > 0);
+      const others = sorted.filter(s => s !== nearest);
+      const offset = sorted[0]?.originOffsetM;
+      $("#distance-order").hidden = !sorted.length;
+      $("#distance-note").textContent = (orderByRoad ? "Xếp theo đường lái xe" : "Xếp theo đường thẳng") +
+        (offset > 50 ? " · Điểm bắt đầu lái xe cách vị trí đã chọn khoảng "+offset+" m." : "");
+      $("#distance-toggle").textContent = orderByRoad ? "Xếp theo đường thẳng" : "Xếp theo đường lái xe";
+      const routeButton = $("#resume-route");
+      routeButton.hidden = !nearest?.origin;
+      routeButton.onclick = () => {
+        $("#stations-map-wrap").scrollIntoView({block:"center"});
+        void showNearestRoute(nearest);
+      };
+      const renderStationCard = (station) => {
+        const hasDemo = Boolean(station.hasHardwareDemo);
+        const pillSummary = station.pillarsSummary;
+        let statusClass = "is-ok";
+        let statusText = "";
+        if (
+          station.serviceStatus === "FIRE" ||
+          station.serviceStatus === "SHORT_CIRCUIT" ||
+          station.serviceStatus === "OUT_OF_SERVICE" ||
+          station.faultKind === "FIRE" ||
+          station.faultKind === "SHORT_CIRCUIT"
+        ) {
+          statusClass = "is-off";
+          statusText = "Tạm ngừng phục vụ";
+        } else if (station.serviceStatus === "MAINTENANCE") {
+          statusClass = "is-off";
+          statusText = "Đang bảo trì";
+        } else if (station.availablePorts === 0 && station.totalPorts > 0) {
+          statusClass = "is-warn";
+          statusText = "Đang kín cổng";
+        } else {
+          statusText = station.totalPorts
+            ? `${station.availablePorts}/${station.totalPorts} cổng khả dụng`
+            : `${station.availablePorts} cổng khả dụng`;
+          if (pillSummary?.maintenance > 0) {
+            statusText += ` · ${pillSummary.maintenance} trụ bảo trì`;
+          } else if ((pillSummary?.outOfService || 0) + (pillSummary?.fault || 0) > 0) {
+            statusText += ` · ${(pillSummary?.outOfService || 0) + (pillSummary?.fault || 0)} trụ tạm ngừng`;
+          }
         }
-      }
-      return h(
-        "article",
-        { class: `station-card has-station-photo${hasDemo ? " is-hardware-demo-station" : ""}` },
-        h(
-          "div",
-          { class: "station-card-cover" },
-          h("img", {
-            src: stationPhotoUrl(station.stationId, station.imageUrl),
-            alt: station.name,
-            loading: "lazy",
-          }),
-          hasDemo
-            ? h(
-                "span",
-                { class: "station-demo-badge" },
-                h("span", { class: "port-demo-dot", "aria-hidden": "true" }),
-                "Trụ demo thiết bị thật",
-              )
-            : null,
-          h(
-            "span",
-            { class: "station-cover-dist" },
-            icon("route"),
-            formatDistance(station.distanceKm) + " · " + Math.max(1, Math.round(station.drivingMinutes)) + " phút",
-          ),
-        ),
-        h(
-          "div",
-          { class: "station-card-body" },
+        return h(
+          "article",
+          { class: `station-card has-station-photo${hasDemo ? " is-hardware-demo-station" : ""}` },
           h(
             "div",
-            { class: "card-top" },
+            { class: "station-card-cover" },
+            h("img", {
+              src: stationPhotoUrl(station.stationId, station.imageUrl),
+              alt: station.name,
+              loading: "lazy",
+            }),
+            hasDemo
+              ? h(
+                  "span",
+                  { class: "station-demo-badge" },
+                  h("span", { class: "port-demo-dot", "aria-hidden": "true" }),
+                  "Trụ demo thiết bị thật",
+                )
+              : null,
+            h(
+              "span",
+              { class: "station-cover-dist" },
+              icon("route"),
+              "Lái xe " + formatDistance(station.distanceKm) + " · " + Math.max(1, Math.round(station.drivingMinutes)) + " phút",
+            ),
+          ),
+          h(
+            "div",
+            { class: "station-card-body" },
             h(
               "div",
-              { class: "station-heading" },
-              h(
-                "span",
-                { class: "station-symbol" },
-                h("img", {
-                  src: "./assets/station-icon-3d.jpg",
-                  alt: "",
-                  class: "station-3d-thumb",
-                  loading: "lazy",
-                  width: "64",
-                  height: "64",
-                }),
-              ),
+              { class: "card-top" },
               h(
                 "div",
-                { class: "station-title-wrap" },
-                h("h3", {}, station.name),
+                { class: "station-heading" },
                 h(
                   "span",
-                  { class: `station-live-pill ${statusClass}` },
-                  h("span", { class: "station-live-dot", "aria-hidden": "true" }),
-                  statusText,
+                  { class: "station-symbol" },
+                  h("img", {
+                    src: "./assets/station-icon-3d.jpg",
+                    alt: "",
+                    class: "station-3d-thumb",
+                    loading: "lazy",
+                    width: "64",
+                    height: "64",
+                  }),
+                ),
+                h(
+                  "div",
+                  { class: "station-title-wrap" },
+                  h("h3", {}, station.name),
+                  h(
+                    "span",
+                    { class: `station-live-pill ${statusClass}` },
+                    h("span", { class: "station-live-dot", "aria-hidden": "true" }),
+                    statusText,
+                  ),
                 ),
               ),
+              h("a", { class: "distance", href: directionsUrl(station), target: "_blank", rel: "noopener noreferrer" }, icon("route"), "Chỉ đường"),
             ),
-            h("a", { class: "distance", href: directionsUrl(station), target: "_blank", rel: "noopener noreferrer" }, icon("route"), "Chỉ đường"),
-          ),
-          hasDemo
-            ? h(
-                "p",
-                { class: "station-demo-note" },
-                "Trạm này có trụ sạc demo kết nối thiết bị thật (ESP32-S3 · RFID).",
-              )
-            : null,
-          h(
-            "p",
-            { class: "station-address" },
-            icon("pin"),
-            h("span", {}, station.address),
-          ),
-          h(
-            "div",
-            { class: "connector-list" },
-            (station.connectorTypes || []).map((type) =>
-              h("span", { class: "tag" }, icon("plug"), type),
+            Number.isFinite(station.straightLineKm) && h("p",{class:"station-address"},
+              icon("pin"),"Đường thẳng · "+formatDistance(station.straightLineKm)),
+            hasDemo
+              ? h(
+                  "p",
+                  { class: "station-demo-note" },
+                  "Trạm này có trụ sạc demo kết nối thiết bị thật (ESP32-S3 · RFID).",
+                )
+              : null,
+            h(
+              "p",
+              { class: "station-address" },
+              icon("pin"),
+              h("span", {}, station.address),
             ),
-          ),
-        ),
-        h(
-          "footer",
-          { class: "price-row" },
-          h(
-            "span",
-            { class: "price" },
-            money(station.currentPriceVndPerKwh),
-            h("small", {}, " / kWh"),
-          ),
-          h(
-            "div",
-            { class: "actions", style: "gap:6px" },
-            button(
-              [icon("pin"), h("span", {}, "Bản đồ")],
-              () => focusStationOnMap(station.stationId),
-              "secondary small",
-            ),
-            button(
-              [h("span", {}, "Chọn cổng"), icon("arrow-right")],
-              () => viewStation(station.stationId),
-              "primary small station-cta",
+            h(
+              "div",
+              { class: "connector-list" },
+              (station.connectorTypes || []).map((type) =>
+                h("span", { class: "tag" }, icon("plug"), type),
+              ),
             ),
           ),
-        ),
-      );
+          h(
+            "footer",
+            { class: "price-row" },
+            h(
+              "span",
+              { class: "price" },
+              money(station.currentPriceVndPerKwh),
+              h("small", {}, " / kWh"),
+            ),
+            h(
+              "div",
+              { class: "actions", style: "gap:6px" },
+              button(
+                [icon("pin"), h("span", {}, "Bản đồ")],
+                () => focusStationOnMap(station.stationId),
+                "secondary small",
+              ),
+              button(
+                [h("span", {}, "Chọn cổng"), icon("arrow-right")],
+                () => viewStation(station.stationId),
+                "primary small station-cta",
+              ),
+            ),
+          ),
+        );
+      };
+      $("#nearest-station").hidden = !nearest;
+      if (nearest) {
+        $("#nearest-origin").textContent = "Từ " + (state.locationName || "điểm mặc định VF988 Quy Nhơn Nam");
+        $("#nearest-card").replaceChildren(renderStationCard(nearest));
+      }
+      $("#other-heading").hidden = !others.length;
+      if (!state.mapStations.length) {
+        $("#stations-pager").hidden = true;
+        $("#stations-pager").replaceChildren();
+        empty(
+          target,
+          "Chưa có trạm phù hợp",
+          "Thử mở rộng bán kính, đổi chuẩn cổng hoặc chọn một khung giờ khác.",
+        );
+      } else if (others.length) {
+        renderPagination({
+          items: others,
+          page: 1,
+          pageSize: 6,
+          target,
+          pagerContainer: $("#stations-pager"),
+          renderItem: renderStationCard,
+          unitLabel: "trạm sạc",
+          scrollAnchor: $("#stations"),
+        });
+      }
+      state.stationCursor = result.nextCursor;
+      $("#more-stations").hidden = !result.nextCursor;
+      $("#station-count").textContent = others.length;
     };
-    $("#nearest-station").hidden = !nearest;
-    if (nearest) {
-      $("#nearest-origin").textContent = "Lái xe từ " + (state.locationName || "điểm mặc định VF988 Quy Nhơn Nam");
-      $("#nearest-card").replaceChildren(renderStationCard(nearest));
-    }
-    $("#other-heading").hidden = !others.length;
-    if (!state.mapStations.length) {
-      $("#stations-pager").hidden = true;
-      $("#stations-pager").replaceChildren();
-      empty(
-        target,
-        "Chưa có trạm phù hợp",
-        "Thử mở rộng bán kính, đổi chuẩn cổng hoặc chọn một khung giờ khác.",
-      );
-    } else if (others.length) {
-      renderPagination({
-        items: others,
-        page: 1,
-        pageSize: 6,
-        target,
-        pagerContainer: $("#stations-pager"),
-        renderItem: renderStationCard,
-        unitLabel: "trạm sạc",
-        scrollAnchor: $("#stations"),
-      });
-    }
-    state.stationCursor = result.nextCursor;
-    $("#more-stations").hidden = !result.nextCursor;
-    $("#station-count").textContent = others.length;
+    $("#distance-toggle").onclick = () => {
+      if(request!==stationRequest)return;
+      orderByRoad = !orderByRoad;
+      clearDrivingRoute();
+      renderResults();
+    };
+    renderResults();
   } catch (error) {
     if (request !== stationRequest) return;
     if (!more)
@@ -2224,16 +2267,22 @@ function showCardWait(content,session) {
       },
       "danger card-wait-cancel",
     );
+    const preview=h("div",{class:"scan-preview"});
+    void api("/my-card").then(card=>{
+      if(preview.isConnected)preview.replaceChildren(cardFace(h,card.design,card.cardMask));
+    }).catch(()=>{});
     content.replaceChildren(h("section",{class:"card-wait"},
-      h("h3",{},"Quét thẻ RFID tại trụ"),timer,
-      h("p",{},"Đưa thẻ đã cấp cho tài khoản của bạn đến đầu đọc trên cổng "+session.portId+"."),
-      h("p",{class:"hint"},"Cổng chỉ bật sau khi nhận đúng thẻ. Nhấn Hủy yêu cầu nếu bạn muốn dừng chờ và nhả cổng ngay."),
-      errorBox,
-      h("div",{class:"card-wait-actions"}, cancelBtn)));
+      preview,
+      h("div",{class:"scan-info"},
+        h("h3",{},"Quét thẻ RFID tại trụ"),timer,
+        h("p",{},"Đưa thẻ đến đầu đọc tại cổng ",h("strong",{},session.portId),"."),
+        h("p",{class:"hint"},"Cổng chỉ bật khi nhận đúng thẻ. Hủy yêu cầu để nhả cổng ngay."),
+        errorBox,
+        h("div",{class:"card-wait-actions"}, cancelBtn))));
     const tick=()=>{
       if(!timer.isConnected)return;
       const left=Math.max(0,Math.ceil((Number(timer.dataset.until)-performance.now())/1000));
-      timer.textContent=left+" giây";
+      if(timer.textContent!==left+" giây")timer.textContent=left+" giây";
       if(left)setTimeout(tick,200);
     };
     setTimeout(tick,0);
@@ -2242,7 +2291,7 @@ function showCardWait(content,session) {
   timer.dataset.until=String(Math.min(Number(timer.dataset.until||Infinity),until));
 }
 let sessionRefresh = 0;
-async function refreshSession(background = false) {
+async function refreshSession(background = false, failures = 0) {
   let refreshMs=3000;
   const id = state.sessionId,
     version = state.dialogVersion;
@@ -2255,6 +2304,8 @@ async function refreshSession(background = false) {
     if (!current()) return;
     if(session.cardDeadline){
       refreshMs=850;
+      failures=0;
+      $("#dialog-content .session-refresh-error")?.remove();
       showCardWait($("#dialog-content"),session);
       return;
     }
@@ -2356,7 +2407,7 @@ async function refreshSession(background = false) {
           true,
         ),
       );
-    const errorBox = h("div");
+    const errorBox = h("div",{class:"session-action-errors"});
     const controls = sessionControls(session);
     const openOrRecentForReport =
       ["START_PENDING", "CHARGING", "STOP_PENDING", "VERIFY_PENDING"].includes(session.status) ||
@@ -2478,6 +2529,7 @@ async function refreshSession(background = false) {
       h("h3", {}, "Phiếu & thanh toán"),
     );
     content.append(invoiceSection);
+    invoiceSection.classList.add("session-invoice");
     if(session.demo) invoiceSection.textContent="Phiên sạc không phát sinh cước phí.";
     else await renderInvoice(invoiceSection, view, true, undefined,session.estimated);
     content.append(
@@ -2489,6 +2541,7 @@ async function refreshSession(background = false) {
       ),
     );
     if (!current()) return;
+    failures=0;
     const live = $("#dialog-content");
     if (background && live.querySelector('button[aria-busy="true"]')) return;
     const nodes = Array.from(content.children);
@@ -2496,21 +2549,35 @@ async function refreshSession(background = false) {
         nodes.every((node, index) => node.isEqualNode(live.children[index]))) return;
     const dialog = $("#detail-dialog");
     const scroll = dialog.scrollTop;
-    live.replaceChildren(...nodes);
+    if (background && live.querySelector(".session-action-errors")) {
+      updateReadout(live, ...nodes);
+    } else live.replaceChildren(...nodes);
     dialog.scrollTop = scroll;
   } catch (error) {
     if (current()) {
       const content = $("#dialog-content");
-      if (!content.querySelector(".metrics")) showError(error, content);
-      else if (!content.querySelector(".session-refresh-error"))
-        content.append(
-          h("div", { class: "inline-error session-refresh-error" }, errorMessage(error)),
-        );
+      const waiting=content.querySelector(".card-wait");
+      const transient=error.code==="NETWORK_ERROR" || error.status>=500;
+      if(waiting)refreshMs=850;
+      failures=transient ? failures+1 : 0;
+      const message=transient
+        ? "Chưa cập nhật được phiên sạc từ máy chủ. Đang thử lại…"
+        : errorMessage(error);
+      if (!background || !content.children.length) {
+        showError(transient ? new Error(message) : error, content);
+      } else if (!transient || failures>=2) {
+        let warning=content.querySelector(".session-refresh-error");
+        if(!warning){
+          warning=h("div",{class:"inline-error session-refresh-error",role:"status"});
+          (content.querySelector(".scan-info") || content).append(warning);
+        }
+        warning.textContent=message;
+      }
     }
   } finally {
     if (current()) {
       clearTimeout(state.timer);
-      if (refreshMs) state.timer = setTimeout(() => refreshSession(true), refreshMs);
+      if (refreshMs) state.timer = setTimeout(() => refreshSession(true, failures), refreshMs);
     }
   }
 }
@@ -4259,8 +4326,7 @@ function installLocationSearch() {
       const { items = [] } = await res.json();
       if (signal.aborted) return false;
       if (autoPick) {
-        const picked =
-          (activeIndex >= 0 && currentEntries[activeIndex]) || items[0];
+        const picked = items[0];
         if (!picked) {
           closeSuggestions();
           notify("Không tìm thấy trạm hoặc địa điểm này. Hãy thử tên đường, quận hoặc tên trạm.", "error");
@@ -4283,6 +4349,7 @@ function installLocationSearch() {
     void lookup(input.value, false);
   });
   input.addEventListener("input", () => {
+    closeSuggestions();
     syncClearBtn();
     clearTimeout(timer);
     timer = setTimeout(() => void lookup(input.value, false), 150);
@@ -5293,9 +5360,19 @@ function showFloatingNotif(n) {
   startTimer();
 }
 
-function notificationIcon({kind = "", severity}) {
+// Existing RFID events share one kind, including scans without a reservation.
+const cardNotices = new Map([
+  ["Đã cấp thẻ RFID mới", "rfid-new"],
+  ["Thẻ RFID đã được thay đổi", "rfid-replace"],
+  ["Đã hủy liên kết thẻ RFID", "rfid-unlink"],
+  ["Thẻ RFID đã bị vô hiệu hóa", "rfid-disabled"],
+  ["Thẻ RFID đã được kích hoạt lại", "rfid-enabled"],
+  ["Chưa có lịch đang hiệu lực", "rfid-schedule"],
+]);
+function notificationIcon({kind = "", severity, title}) {
   let name = "bell";
-  if (["ERROR", "WARNING"].includes(severity) || /FAILED|FAULT|INCIDENT|FIRE|SHORT_CIRCUIT|ALERT/.test(kind))
+  if (kind === "RFID") name = cardNotices.get(title) || "rfid-scan";
+  else if (["ERROR", "WARNING"].includes(severity) || /FAILED|FAULT|INCIDENT|FIRE|SHORT_CIRCUIT|ALERT/.test(kind))
     name = "warning";
   else if (kind === "WALLET_TOPUP") name = "wallet-in";
   else if (kind.startsWith("WALLET_")) name = "wallet";
@@ -5306,12 +5383,14 @@ function notificationIcon({kind = "", severity}) {
   else if (/PORT|RFID/.test(kind) && !kind.includes("REPORT")) name = "plug";
   else if (/STATION|MAINTENANCE/.test(kind)) name = "station";
   else if (severity === "SUCCESS") name = "check";
-  return h("span", {class:"notif-symbol", "aria-hidden":"true"}, icon(name));
+  return h("span", {class:"notif-symbol", "data-card-icon":kind==="RFID"?name:undefined, "aria-hidden":"true"}, icon(name));
 }
 
 function resolveNotifDestination(n, user) {
   const role = user?.role;
   const kind = String(n.kind || "");
+  if (kind === "RFID" && cardNotices.has(n.title) && cardNotices.get(n.title) !== "rfid-schedule" && allowedTabs.has("mycard"))
+    return {label:"Xem thẻ →",go:() => switchTab("mycard")};
   if (kind.startsWith("WALLET_") && allowedTabs.has("wallet"))
     return {label:"Xem ví →",go:() => switchTab("wallet")};
   if (role === "MANAGER") {

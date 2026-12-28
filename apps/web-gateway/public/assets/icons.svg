@@ -69,4 +69,36 @@
   <symbol id="bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
     <path d="M12 2v2m-7 7a7 7 0 0 1 14 0q0 4 2 6H3q2-2 2-6m4 9q3 4 6 0"/>
   </symbol>
+  <symbol id="lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="4" y="10" width="16" height="12" rx="3"/>
+    <path d="M7 10V7a5 5 0 0 1 10 0v3M12 15v2"/>
+  </symbol>
+  <symbol id="rfid-new" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M2 8h19M6 13h3"/>
+    <path d="M18 12v9m-4.5-4.5h9"/>
+  </symbol>
+  <symbol id="rfid-replace" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M2 8h19M6 13h3"/>
+    <path d="M13 15h9l-3-3m3 7h-9l3 3"/>
+  </symbol>
+  <symbol id="rfid-unlink" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M2 8h19M6 13h3"/>
+    <path d="M15 13l7 7m0-7-7 7"/>
+  </symbol>
+  <symbol id="rfid-disabled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M2 8h19M6 13h3"/>
+    <path d="M14 16h8v6h-8z M16 16v-2a2 2 0 0 1 4 0v2"/>
+  </symbol>
+  <symbol id="rfid-enabled" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M2 8h19M6 13h3"/>
+    <path d="M13 17l3 3 6-7"/>
+  </symbol>
+  <symbol id="rfid-scan" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M2 8h19M6 13h3"/>
+    <path d="M14 14q2 2 0 4m3-6q4 4 0 8m3-10q6 6 0 12"/>
+  </symbol>
+  <symbol id="rfid-schedule" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M10 18H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h15a2 2 0 0 1 2 2v3M2 8h19M6 13h3"/>
+    <path d="M13 17a5 5 0 1 0 10 0 5 5 0 1 0-10 0 M18 14.5v3l2 1"/>
+  </symbol>
 </svg>

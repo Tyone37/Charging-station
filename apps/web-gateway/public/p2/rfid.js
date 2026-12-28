@@ -1,18 +1,24 @@
 import { ui, list, enc } from "./common.js";
+import { cardFace } from "../my-card.js?v=8";
 
 const FILTER_OPTIONS = [
   ["ALL", "Tất cả"],
   ["ACTIVE", "Đang hoạt động"],
+  ["PENDING_ACTIVATION","Chờ kích hoạt"],
+  ["LOCKED","Khách tạm khóa"],
+  ["LOST","Đã báo mất"],
   ["DISABLED", "Đã vô hiệu hóa"],
   ["NONE", "Chưa cấp thẻ"],
 ];
 
 function cardStatusOf(card) {
   if (!card) return "NONE";
-  return card.status === "DISABLED" ? "DISABLED" : "ACTIVE";
+  return card.status;
 }
 
 function statusMeta(status) {
+  if(["PENDING_ACTIVATION","LOCKED","LOST"].includes(status))
+    return {label:FILTER_OPTIONS.find(([id])=>id===status)[1],tone:"tone-warn",pill:"is-warn"};
   if (status === "ACTIVE") return { label: "Đang hoạt động", tone: "tone-ok", pill: "is-ok" };
   if (status === "DISABLED") return { label: "Đã vô hiệu hóa", tone: "tone-off", pill: "is-off" };
   return { label: "Chưa cấp thẻ", tone: "tone-muted", pill: "is-muted" };
@@ -90,7 +96,43 @@ export async function rfidCards(context) {
     refreshBtn,
   );
 
-  target.append(readerHost, summaryHost, toolbar, statusHint, listHost);
+  const inbox=h("section",{class:"rfid-requests"});
+  let requests=[], lostCards=[];
+  function confirmReset({lossId,cardMask}) {
+    u.dialog("Reset thẻ đã báo mất?",
+      u.note("Chỉ xác nhận khi đã tìm lại thẻ "+cardMask+". Thẻ sẽ được gỡ khỏi danh sách chặn và hủy liên kết cũ. Cần quét cấp lại và kích hoạt bằng mật khẩu trước khi sạc."),
+      h("div",{class:"p2-actions"},
+        u.button("Hủy",()=>u.closeDialog(),"secondary"),
+        u.button("Reset thẻ",async()=>{
+          await u.post("/admin/rfid/reset-lost",{lossId,cardMask});
+          u.closeDialog();
+          u.notify("Đã reset thẻ. Chọn Cấp thẻ ở tài khoản cần dùng rồi quét lại.");
+          await refresh(false);
+        },"danger")));
+  }
+  target.append(readerHost, inbox, summaryHost, toolbar, statusHint, listHost);
+  function renderRequests(){
+    context.setTabBadge?.("rfid",requests.length);
+    inbox.replaceChildren();
+    if(lostCards.length)inbox.append(h("h3",{},"Thẻ đã báo mất · "+lostCards.length));
+    for(const loss of lostCards){
+      const owner=customers.find(a=>a.accountId===loss.customerId);
+      inbox.append(h("article",{class:"rfid-request"},
+        h("div",{},h("strong",{},"Thẻ "+loss.cardMask+" · "+(owner?.identifier || loss.customerId || "Đã hủy liên kết")),
+          h("small",{},"Đã chặn · "+formatTime(u,loss.reportedAt))),
+        u.button("Reset thẻ",()=>confirmReset(loss),"danger")));
+    }
+    if(!requests.length)return;
+    inbox.append(h("h3",{},"Yêu cầu thẻ · "+requests.length));
+    for(const request of requests){
+      const acc=customers.find(a=>a.accountId===request.customerId);
+      const mode=cardsByCustomer.has(request.customerId)?"REPLACE":"ASSIGN";
+      const scan=u.button("Quét thẻ mới",()=>startPair(acc,mode),"primary");
+      scan.disabled=!acc?.active || !canPairNow() || activePairing?.state==="WAITING";
+      inbox.append(h("article",{class:"rfid-request"},h("div",{},h("strong",{},(request.requestType==="LOST"?"Báo mất · Cấp lại":"Mở thẻ")+" · "+(acc?.identifier||request.customerId)),
+        h("small",{},formatTime(u,request.requestedAt)+" · "+request.customerId)),scan));
+    }
+  }
 
   function renderFilters() {
     filterBar.replaceChildren(
@@ -203,13 +245,13 @@ export async function rfidCards(context) {
     for (const acc of customers) {
       const st = cardStatusOf(cardsByCustomer.get(acc.accountId));
       if (st === "ACTIVE") activeCount++;
-      else if (st === "DISABLED") disabledCount++;
+      else if (st !== "NONE") disabledCount++;
       else noneCount++;
     }
     const items = [
       ["Tổng khách hàng", customers.length, "is-neutral"],
       ["Thẻ đang hoạt động", activeCount, "is-ok"],
-      ["Đã vô hiệu hóa", disabledCount, "is-off"],
+      ["Chưa hoạt động", disabledCount, "is-off"],
       ["Chưa cấp thẻ", noneCount, "is-muted"],
     ];
     summaryHost.replaceChildren(
@@ -248,7 +290,7 @@ export async function rfidCards(context) {
         return true;
       })
       .sort((a, b) => {
-        const order = { ACTIVE: 0, DISABLED: 1, NONE: 2 };
+        const order = { PENDING_ACTIVATION:0, LOST:1, LOCKED:2, ACTIVE:3, DISABLED:4, NONE:5 };
         if (order[a.st] !== order[b.st]) return order[a.st] - order[b.st];
         return String(a.acc.identifier || "").localeCompare(String(b.acc.identifier || ""), "vi");
       });
@@ -289,7 +331,8 @@ export async function rfidCards(context) {
             replaceBtn.disabled = true;
             replaceBtn.title = blockedReason || "";
           }
-          actions.push(enableBtn, replaceBtn);
+          if(st==="DISABLED")actions.push(enableBtn);
+          actions.push(replaceBtn);
         }
         if (card) actions.push(u.button("Hủy liên kết", () => confirmUnlink(acc, card), "danger"));
 
@@ -454,7 +497,7 @@ export async function rfidCards(context) {
       { class: "rfid-pair-status" },
       "Đưa thẻ RFID mới lại gần đầu đọc trên trụ ESP32-S3…",
     );
-    const pairIcon = h("div", { class: "rfid-pair-pulse", "aria-hidden": "true" }, "RFID");
+    const pairIcon = cardFace(h,requests.find(r=>r.customerId===acc.accountId)?.design || cardsByCustomer.get(acc.accountId)?.design || 1);
     const cancelBtn = u.button("Hủy chờ quét", async () => {
       stopPairTimers();
       await cancelRemotePair();
@@ -541,7 +584,7 @@ export async function rfidCards(context) {
           showResult(
             "ok",
             "Đã ghép thẻ RFID thành công!",
-            `Tài khoản ${acc.identifier} đã được gắn thẻ mới và sẵn sàng sử dụng tại trụ.`,
+            `Đã thông báo cho ${acc.identifier}. Khách cần kích hoạt trong Thẻ của tôi trước khi sử dụng.`,
           );
         } else if (p.state === "CONFLICT") {
           showResult(
@@ -592,15 +635,17 @@ export async function rfidCards(context) {
       if (!silent) {
         statusHint.textContent = "Đang tải danh sách thẻ RFID…";
       }
-      const [custList, rfidData] = await Promise.all([
+      const [custList, rfidData, queue] = await Promise.all([
         allCustomers(),
         u.api("/admin/rfid/cards"),
+        u.api("/admin/rfid/requests"),
       ]);
       const digest = JSON.stringify({
+        requests:queue.items,lost:queue.lost,
         c: custList.map((a) => [a.accountId, a.identifier, a.active]),
         k: (rfidData.cards || []).map((k) => [k.customerId, k.status, k.cardMask, k.updatedAt, k.disabledReason]),
         r: rfidData.reader
-          ? [rfidData.reader.portId, rfidData.reader.online, rfidData.reader.busy, rfidData.reader.alarm, rfidData.reader.serviceStatus, rfidData.reader.lastSignalAt]
+          ? [rfidData.reader.portId, rfidData.reader.online, rfidData.reader.busy, rfidData.reader.alarm, rfidData.reader.serviceStatus, formatTime(u,rfidData.reader.lastSignalAt)]
           : null,
         p: rfidData.pairing ? [rfidData.pairing.state, rfidData.pairing.customerId] : null,
       });
@@ -612,6 +657,9 @@ export async function rfidCards(context) {
       reader = rfidData.reader || null;
       activePairing = rfidData.pairing || null;
 
+      requests=queue.items;
+      lostCards=queue.lost || [];
+      renderRequests();
       renderReader();
       renderSummary();
       renderList();

@@ -12,13 +12,14 @@
     <link rel="stylesheet" href="shell.css?v=20261228-11" />
     <link rel="stylesheet" href="booking.css?v=20261228-11" />
     <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
-    <link rel="stylesheet" href="features.css?v=20261228-12" />
+    <link rel="stylesheet" href="features.css?v=20261228-13" />
     <link rel="stylesheet" href="ratings.css?v=4" />
     <link rel="stylesheet" href="mobile.css?v=20261226-20" />
     <link rel="stylesheet" href="wallet.css?v=8" />
     <script src="vendor/leaflet/leaflet.js"></script>
     <link rel="stylesheet" href="live-balance.css?v=3" />
-    <script src="app.js?v=device-incidents1" type="module"></script>
+    <link rel="stylesheet" href="my-card.css?v=9" />
+    <script src="app.js?v=reset1" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Đến nội dung chính</a>
@@ -45,6 +46,7 @@
               >Lượt đặt của tôi
             </button>
             <button data-tab="wallet" type="button" hidden>Ví của tôi</button>
+            <button data-tab="mycard" type="button" hidden>Thẻ của tôi</button>
             <button data-tab="operator" type="button" hidden>
               <svg class="ui-icon" aria-hidden="true">
                 <use href="./assets/icons.svg#station"></use></svg
@@ -471,16 +473,20 @@
                 </div>
               </div>
               <div class="map-legend" role="group" aria-label="Chú giải bản đồ">
-                <span><i class="map-legend-dot user"></i>Vị trí của bạn</span>
+                <span><i class="map-legend-dot user"></i>Điểm tìm kiếm / GPS</span>
                 <span><i class="map-legend-dot ok"></i>Còn cổng trống</span>
                 <span><i class="map-legend-dot warn"></i>Đang kín cổng</span>
                 <span><i class="map-legend-dot off"></i>Bảo trì / tạm ngừng</span>
                 <span class="map-zoom-guide" aria-label="Giữ Ctrl và lăn chuột để phóng to hoặc thu nhỏ bản đồ">Giữ <kbd>Ctrl</kbd> + lăn chuột để phóng to / thu nhỏ</span>
               </div>
             </section>
+            <div class="section-heading" id="distance-order" hidden>
+              <span id="distance-note" class="muted"></span>
+              <button id="distance-toggle" class="button secondary small" type="button"></button>
+            </div>
             <section id="nearest-station" hidden aria-labelledby="nearest-title">
               <div class="section-heading">
-                <h2 id="nearest-title">Trụ sạc gần nhất</h2>
+                <h2 id="nearest-title">Trạm gần nhất còn cổng</h2>
                 <span id="nearest-origin" class="muted"></span>
                 <button id="resume-route" type="button" class="button secondary small" hidden>Xem tuyến đường</button>
               </div>
@@ -488,7 +494,7 @@
             </section>
             <div class="section-heading" id="other-heading">
               <h2>Trạm phù hợp <span id="station-count" class="count">0</span></h2>
-              <span class="muted">Theo đường lái xe · Chọn Chỉ đường để xem quãng đường lái xe</span>
+              <span class="muted">Chọn Chỉ đường để xem lộ trình lái xe</span>
             </div>
             <div id="stations" class="station-grid" aria-live="polite"></div>
             <div id="stations-pager" class="pager-wrap" hidden></div>
@@ -497,6 +503,7 @@
             </button>
           </section>
           <section id="wallet-panel" class="panel" hidden></section>
+          <section id="mycard-panel" class="panel" hidden></section>
           <section id="bookings-panel" class="panel" hidden>
             <div class="page-heading">
               <div>

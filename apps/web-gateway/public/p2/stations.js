@@ -1,7 +1,8 @@
+import { updateReadout } from "../live-readout.js";
 import { ui, list, enc, openingFields, openingBody } from "./common.js";
 import { beginChange, quickStatusAction } from "./maintenance.js";
-import { STATION_PHOTOS, stationPhotoUrl } from "../map-view.js?v=status6";
-import { mountOpsMap } from "./ops-map.js?v=7";
+import { STATION_PHOTOS, stationPhotoUrl } from "../map-view.js?v=status7";
+import { mountOpsMap } from "./ops-map.js?v=8";
 import { renderPagination } from "../pagination.js";
 import {
   requestDevicePosition,
@@ -1567,7 +1568,7 @@ export async function stations(context) {
           u.note("Chưa có trụ. Thêm trụ rồi khai báo cổng để kết nối thiết bị."),
         );
 
-      root.replaceChildren(
+      updateReadout(root,
         ...[
           syncBar,
           stationJob
@@ -1609,7 +1610,7 @@ export async function stations(context) {
         return;
       }
       try {
-        await syncNow();
+        if (!document.hidden && !root.querySelector('button[aria-busy="true"]')) await syncNow();
       } catch {
         // Bỏ qua lỗi mạng tạm thời trong lần đồng bộ nền.
       }
