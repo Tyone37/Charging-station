@@ -228,6 +228,57 @@ public class BillingService {
         });
   }
 
+  Map<String, Object> rate(String account, String id, Map<String,Object> body) {
+    if (!(body.get("score") instanceof Integer score) || score < 1 || score > 6
+        || !(body.getOrDefault("feedback", "") instanceof String text) || text.length() > 1000)
+      throw Api.invalid();
+    return tx.execute(status -> {
+      var invoice = row("SELECT * FROM invoices WHERE invoice_id=? AND customer_id=? FOR UPDATE", id, account);
+      if (invoice == null) throw Api.absent();
+      if (!"PAID".equals(column(invoice,"status")) || flag(invoice,"needs_review"))
+        throw new Api.Error(409,"PAYMENT_REQUIRED","Chỉ đánh giá sau khi thanh toán thành công.");
+      var existing = row("SELECT score,feedback FROM service_ratings WHERE invoice_id=?",id);
+      if (existing == null) {
+        db.update("INSERT INTO service_ratings(invoice_id,score,feedback,submitted_ms) VALUES(?,?,?,?)",
+            id, score, text.strip(), System.currentTimeMillis());
+      } else if (!score.toString().equals(column(existing,"score")) || !text.strip().equals(column(existing,"feedback"))) {
+        throw new Api.Error(409,"ALREADY_RATED","Bạn đã đánh giá phiên sạc này.");
+      }
+      return Map.of("score", score);
+    });
+  }
+
+  List<Map<String,Object>> bookingRatings(String account, List<String> ids) {
+    if (ids.isEmpty()) return List.of();
+    if (ids.size()>500) throw Api.invalid();
+    var args = new ArrayList<String>();
+    args.add(account);
+    args.addAll(ids);
+    return db.query("SELECT i.booking_id,i.invoice_id,COALESCE(r.score,0) FROM invoices i "
+        + "LEFT JOIN service_ratings r ON r.invoice_id=i.invoice_id "
+        + "WHERE i.customer_id=? AND i.status='PAID' AND i.needs_review=FALSE AND i.booking_id IN ("
+        + String.join(",",Collections.nCopies(ids.size(),"?")) + ")",
+        (rs,n) -> Map.<String,Object>of("bookingId",rs.getString(1),"invoiceId",rs.getString(2),
+            "score",rs.getInt(3)), args.toArray());
+  }
+
+  List<Map<String,Object>> ratings(List<String> stations) {
+    if (stations != null && stations.isEmpty()) return List.of();
+    var args = new ArrayList<Object>();
+    args.add(LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusDays(89)
+        .atStartOfDay(ZoneId.of("Asia/Ho_Chi_Minh")).toInstant().toEpochMilli());
+    String scope = "";
+    if (stations != null) {
+      scope = " AND i.station_id IN (" + String.join(",", Collections.nCopies(stations.size(), "?")) + ")";
+      args.addAll(stations);
+    }
+    return db.query("SELECT i.station_id,r.score,r.feedback,r.submitted_ms FROM service_ratings r "
+        + "JOIN invoices i ON i.invoice_id=r.invoice_id WHERE r.submitted_ms>=?" + scope
+        + " ORDER BY r.submitted_ms DESC",
+        (rs,n) -> Map.<String,Object>of("stationId",rs.getString(1),"score",rs.getInt(2),
+            "feedback",rs.getString(3),"submittedAt",rs.getLong(4)), args.toArray());
+  }
+
   public Map<String, Object> invoice(String id) {
     var r = row("SELECT * FROM invoices WHERE invoice_id=?", id);
     if (r == null) throw Api.absent();
@@ -236,6 +287,10 @@ public class BillingService {
     v.put("version", Long.parseLong(column(r, "version")));
     v.put("totalVnd", column(r, "total_vnd"));
     v.put("status", column(r, "status"));
+    if ("PAID".equals(v.get("status"))) {
+      var rating = row("SELECT score FROM service_ratings WHERE invoice_id=?",id);
+      if (rating != null) v.put("serviceScore", Integer.parseInt(column(rating,"score")));
+    }
     v.put("needsReview", flag(r, "needs_review"));
     v.put("createdAt", column(r, "created_at"));
     return v;

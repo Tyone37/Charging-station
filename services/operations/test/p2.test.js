@@ -66,8 +66,9 @@ test(
         CHARGER_A_KEY: "a".repeat(32),
         CHARGER_B_KEY: "b".repeat(32),
       },
-      fetchImpl = async () =>
-        new Response(
+      fetchImpl = async (url,options) => String(url).endsWith("/internal/v1/wallet/debt")
+        ? Response.json({blocked:options.headers["X-Account-Id"]===prefix+"-debtor"})
+        : new Response(
           JSON.stringify({
             accountId: manager.id,
             role: "MANAGER",
@@ -81,6 +82,8 @@ test(
       events,
       management: m,
     } = createApp(pool, { env, now: () => clock, fetchImpl });
+    await assert.rejects(()=>ops.requireSettled(pool,prefix+"-debtor"), {code:"PAYMENT_REQUIRED"});
+    await ops.requireSettled(pool,customer.id);
     // Keep metadata sweeps inside this fixture while the legacy suite and native
     // end-to-end processes exercise the same isolated MySQL server concurrently.
     m.pool = {

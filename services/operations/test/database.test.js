@@ -389,7 +389,15 @@ test(
               "customer-conflict",
               body(ports[1]),
             ),
-          { code: "SLOT_CONFLICT" },
+          { status: 409, code: "CUSTOMER_SLOT_CONFLICT" },
+        );
+        await assert.rejects(
+          () => ops.createBooking(
+            { id: saved.customer_id, role: "CUSTOMER" },
+            "same-port-conflict",
+            body(ports[0]),
+          ),
+          { status: 409, code: "CUSTOMER_SLOT_CONFLICT" },
         );
         assert.equal(
           (

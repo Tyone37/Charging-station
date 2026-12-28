@@ -72,3 +72,24 @@ test("wallet checkout returns to the wallet and preserves VND amounts",async()=>
   tick();
   assert.equal((await orders.check(id)).outcome,"SUCCEEDED");
 });
+
+test("wallet refund uses original intent, stable retry key and terminal record",async()=>{
+  const id="wallet-one", keys=[];
+  const paid={...session,client_reference_id:id,metadata:{attempt:id,invoice:id},
+    status:"complete",payment_status:"paid",payment_intent:"pi_test"};
+  const {orders,sessions}=fixture(async()=>paid);
+  sessions.retrieve=async()=>paid;
+  await orders.check(id,{...input,invoiceId:id});
+  orders.client.refunds={create:async(params,opts)=>{
+    keys.push(opts.idempotencyKey);
+    assert.equal(params.payment_intent,"pi_test");
+    if(keys.length===1)throw Error("timeout");
+    return {...params,id:"re_test",currency:"vnd",status:"succeeded"};
+  }};
+  const args={original:id,amount:20000};
+  await assert.rejects(orders.refund("refund-test",args),/timeout/);
+  for(let i=0;i<2;i++)assert.equal((await orders.refund("refund-test",args)).state,"SUCCEEDED");
+  assert.deepEqual(keys,["charging-refund-test","charging-refund-test"]);
+  await assert.rejects(orders.refund("refund-test",{...args,amount:500}),/KEY_REUSED/);
+  await assert.rejects(orders.refund("refund-large",{...args,amount:30000}),/INVALID_REFUND/);
+});

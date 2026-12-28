@@ -11,6 +11,9 @@ export class Payments {
     this.db = new DatabaseSync(file);
     this.db.exec(`CREATE TABLE IF NOT EXISTS orders(
       attempt TEXT PRIMARY KEY, code INTEGER UNIQUE NOT NULL, invoice TEXT NOT NULL, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS wallet_refunds(
+        id TEXT PRIMARY KEY, original TEXT NOT NULL, amount INTEGER NOT NULL, started INTEGER NOT NULL,
+        stripe_id TEXT UNIQUE, state TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS invoice_orders ON orders(invoice)`);
     this.client = client;
     this.origin = new URL(origin).origin;
@@ -39,6 +42,63 @@ export class Payments {
       amountVnd:String(amount),currency:"VND",outcome:"UNKNOWN",occurredAt:new Date(this.now()).toISOString()};
     this.db.prepare("INSERT INTO orders VALUES(?,?,?,?)").run(id,o.code,o.invoice,JSON.stringify(o));
     return o;
+  }
+
+  async verifyWallet(id) {
+    if(!this.client)fail(503,"STRIPE_UNAVAILABLE");
+    const job=this.db.prepare("SELECT * FROM wallet_refunds WHERE id=?").get(id);
+    const order=this.read(job?.original||id);
+    if(!order?.link || !order.id.startsWith("wallet-"))fail(404,"NOT_FOUND");
+    const s=await this.client.checkout.sessions.retrieve(order.link);
+    if(s.livemode!==false || s.id!==order.link || s.client_reference_id!==order.id || s.currency!=="vnd")
+      fail(409,"MISMATCH");
+    if(!job)return {amount:s.amount_total,status:s.payment_status==="paid"?"SUCCEEDED":s.status==="expired"?"FAILED":"PENDING"};
+    if(!job.stripe_id)fail(409,"REFUND_REVIEW");
+    const r=await this.client.refunds.retrieve(job.stripe_id);
+    if(r.currency!=="vnd" || r.payment_intent!==s.payment_intent || r.metadata?.allocation!==id)
+      fail(409,"MISMATCH");
+    return {amount:-r.amount,status:({succeeded:"SUCCEEDED",failed:"FAILED",canceled:"CANCELED"})[r.status]||"PROCESSING"};
+  }
+
+  async refund(id,{original,amount}) {
+    if(!this.client) fail(503,"STRIPE_UNAVAILABLE");
+    const order=this.read(original);
+    if(!original.startsWith("wallet-") || order?.proof?.outcome!=="SUCCEEDED" ||
+       !Number.isSafeInteger(amount) || amount<=0 || amount>order.amount) fail(409,"INVALID_REFUND");
+    this.db.prepare("INSERT OR IGNORE INTO wallet_refunds VALUES(?,?,?,?,NULL,'PROCESSING')")
+      .run(id,original,amount,this.now());
+    const job=this.db.prepare("SELECT * FROM wallet_refunds WHERE id=?").get(id);
+    if(job.original!==original || job.amount!==amount) fail(409,"KEY_REUSED");
+    const response=(state,providerId)=>({id,original,amount,state,providerId});
+    if(job.state!=="PROCESSING")return response(job.state,job.stripe_id);
+    const session=await this.client.checkout.sessions.retrieve(order.link);
+    const intent=session.payment_intent;
+    if(session.id!==order.link || session.livemode!==false || session.payment_status!=="paid" ||
+       typeof intent!=="string" || session.amount_total!==order.amount || session.currency!=="vnd" ||
+       session.client_reference_id!==original) fail(409,"MISMATCH");
+    let result;
+    if(job.stripe_id) result=await this.client.refunds.retrieve(job.stripe_id);
+    else if(this.now()-job.started>=23*3600000) {
+      // After the idempotency window, only reconcile. Never re-create an ambiguous refund.
+      for await(const r of this.client.refunds.list({payment_intent:intent,limit:100})) {
+        if(r.metadata?.allocation===id){result=r;break;}
+      }
+      if(!result) fail(409,"REFUND_REVIEW");
+    } else {
+      try {
+        result=await this.client.refunds.create({payment_intent:intent,amount,metadata:{allocation:id}},
+          {idempotencyKey:"charging-"+id});
+      } catch(e) {
+        if(e.type!=="StripeInvalidRequestError" || e.statusCode!==400)throw e;
+        this.db.prepare("UPDATE wallet_refunds SET state='FAILED' WHERE id=? AND stripe_id IS NULL").run(id);
+        return response("FAILED",null);
+      }
+    }
+    if(result.payment_intent!==intent || result.currency!=="vnd" || result.amount!==amount ||
+       result.metadata?.allocation!==id || !result.id) fail(409,"MISMATCH");
+    const state=({succeeded:"SUCCEEDED",failed:"FAILED",canceled:"CANCELED"})[result.status]||"PROCESSING";
+    this.db.prepare("UPDATE wallet_refunds SET state=?,stripe_id=? WHERE id=? AND state='PROCESSING'").run(state,result.id,id);
+    return response(state,result.id);
   }
 
   checkout(id) {

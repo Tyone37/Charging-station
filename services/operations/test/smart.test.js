@@ -15,12 +15,12 @@ test("priority score prioritizes critically low battery EVs over high-battery EV
 
 test("station load classification distinguishes overloaded, balanced, and underutilized stations", () => {
   assert.equal(
-    classifyStationLoad({ utilizationPct: 85, waitlistCount: 0, totalBookings: 10 })
+    classifyStationLoad({ utilizationPct: 65, waitlistCount: 0, totalBookings: 10 })
       .loadCategory,
     "OVERLOADED",
   );
   assert.equal(
-    classifyStationLoad({ utilizationPct: 40, waitlistCount: 3, totalBookings: 5 })
+    classifyStationLoad({ utilizationPct: 30, waitlistCount: 1, totalBookings: 5 })
       .loadCategory,
     "OVERLOADED",
   );
@@ -65,19 +65,92 @@ test("analytics uses weekly port hours, preserves Wh and excludes stations witho
   const entries = [
     { station_id: "a", port_count: 2, weekly_minutes: 600, used_us: 600 * 60000000,
       valid_count: 4, completed_count: 4, wh: 13, hr: 23 },
-    { station_id: "b", port_count: 1, weekly_minutes: 300, waiting_count: 2 },
+    { station_id: "b", port_count: 1, weekly_minutes: 300, waiting_count: 1 },
     { station_id: "c", port_count: 0 },
   ];
   const report = new SmartFeatures({
     now: () => Date.UTC(2026, 11, 25),
-    pool: { execute: async () => [entries] },
+    pool: { execute: async sql => sql.includes("FROM power_plan")
+      ? [[{payload:{summary:[{stationId:"a",allocated:3000,limit:6000,reserved:0}]}}]]
+      : [entries] },
   });
-  const { stations, summary } = await report.utilizationAnalytics({ role: "ADMIN", id: "admin" });
+  const { stations, summary, window: win } = await report.utilizationAnalytics({ role: "ADMIN", id: "admin" }, { window: "7d" });
+  assert.equal(win, "7d");
+  assert.equal(stations[0].power.allocated,3000);
   assert.deepEqual(stations.map(s => s.utilizationPct), [50, 0, null]);
   assert.equal(stations[0].totalEnergyKwh, 0.013);
   assert.equal(stations[0].peakHour, "23:00 – 00:00");
   assert.equal(summary.avgUtilizationPct, 40);
   assert.equal(summary.unclassifiedCount, 1);
-  assert.equal(summary.totalWaitlist, 2);
+  assert.equal(summary.totalWaitlist, 1);
+  assert.equal(stations[1].loadCategory, "OVERLOADED");
+
+  const live = await report.utilizationAnalytics({ role: "ADMIN", id: "admin" }, { window: "2h" });
+  assert.equal(live.window, "2h");
+  assert.equal(live.stations[0].capacityMinutes, 240);
+  assert.equal(Array.isArray(live.revenueTimeline), true);
+  assert.equal(live.revenueTimeline.length, 4);
+  assert.equal(typeof live.summary.totalExpectedRevenueVnd, "number");
   await assert.rejects(report.utilizationAnalytics({ role: "CUSTOMER" }), { code: "ACCESS_DENIED" });
+});
+
+test("deleteCustomerReport enforces responded-only rule and deleteNotification/clearNotifications scope by owner", async () => {
+  const deletedSql = [];
+  const reports = new Map([
+    ["rep-open", { report_id: "rep-open", station_id: "s1", status: "OPEN", manager_reply: null }],
+    ["rep-done", { report_id: "rep-done", station_id: "s1", status: "RESOLVED", manager_reply: "Đã xử lý" }],
+  ]);
+  const pool = {
+    async execute(sql, params) {
+      if (sql.includes("DELETE FROM user_notification")) {
+        deletedSql.push({ sql, params });
+        return [{ affectedRows: params[0] === "missing" ? 0 : 1 }];
+      }
+      return [[]];
+    },
+    async getConnection() {
+      return {
+        async query() { return [[]]; },
+        async beginTransaction() {},
+        async commit() {},
+        async rollback() {},
+        release() {},
+        async execute(sql, params) {
+          if (sql.includes("FROM customer_incident_report WHERE report_id=? FOR UPDATE")) {
+            const row = reports.get(params[0]);
+            return [row ? [row] : []];
+          }
+          if (sql.includes("FROM station_grant")) return [[{ enabled: 1 }]];
+          if (sql.includes("DELETE FROM customer_incident_report")) {
+            reports.delete(params[0]);
+            return [{ affectedRows: 1 }];
+          }
+          return [[]];
+        },
+      };
+    },
+  };
+  const smart = new SmartFeatures({
+    pool,
+    now: () => Date.parse("2026-12-28T03:00:00Z"),
+    async granted() { return true; },
+    async audit() {},
+  });
+  await assert.rejects(
+    () => smart.deleteCustomerReport({ id: "m1", role: "MANAGER" }, "rep-open"),
+    { code: "REPORT_NOT_RESPONDED" },
+  );
+  const del = await smart.deleteCustomerReport({ id: "m1", role: "MANAGER" }, "rep-done");
+  assert.equal(del.status, 200);
+  assert.equal(reports.has("rep-done"), false);
+
+  await assert.rejects(
+    () => smart.deleteNotification({ id: "u1", role: "CUSTOMER" }, "missing"),
+    { code: "NOT_FOUND" },
+  );
+  const delNotif = await smart.deleteNotification({ id: "u1", role: "CUSTOMER" }, "n-1");
+  assert.equal(delNotif.body.deleted, true);
+  const clearAll = await smart.clearNotifications({ id: "u1", role: "CUSTOMER" }, { all: true });
+  assert.equal(clearAll.body.cleared, true);
+  assert.equal(deletedSql.at(-1).sql.includes("is_read=TRUE"), false);
 });

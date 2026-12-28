@@ -210,6 +210,7 @@ async function refreshBindings() {
         "http://operations:3002",
     });
     applyBindings(simulator, data);
+    if (simulator.dynamicPower) simulator.acceptPlans(data.powerPlans);
   } catch (error) {
     console.error("Binding refresh awaiting retry:", error.message);
   } finally {
@@ -218,5 +219,5 @@ async function refreshBindings() {
 }
 if (source !== "payment") {
   void refreshBindings();
-  setInterval(() => void refreshBindings(), 10000);
+  setInterval(() => void refreshBindings(), simulator.dynamicPower ? 1000 : 10000);
 }

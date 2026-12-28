@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { powerSummary, pillarHistory } from "./power.js";
 import { rows, one, transaction } from "./db.js";
 import {
   fail,
@@ -24,7 +25,7 @@ export function classifyStationLoad({
   waitlistCount,
 }) {
   if (utilizationPct == null) return { loadCategory: "UNKNOWN", loadLabel: "Chưa có công suất", recommendation: "Kiểm tra số cổng và lịch mở cửa." };
-  if (utilizationPct >= 70 || waitlistCount >= 2) {
+  if (utilizationPct >= 60 || waitlistCount >= 1) {
     return {
       loadCategory: "OVERLOADED",
       loadLabel: "Tải cao",
@@ -32,7 +33,7 @@ export function classifyStationLoad({
         "Nên lắp thêm trụ sạc nhanh hoặc áp dụng giá giờ cao điểm để điều tiết tải sang trạm lân cận.",
     };
   }
-  if (utilizationPct < 20) {
+  if (utilizationPct < 15) {
     return {
       loadCategory: "UNDERUTILIZED",
       loadLabel: "Tải thấp",
@@ -137,6 +138,34 @@ export class SmartFeatures {
     return { status: 200, body: { markedAll: true } };
   }
 
+  async deleteNotification(actor, id) {
+    identifier(id);
+    const result = await rows(
+      this.pool,
+      "DELETE FROM user_notification WHERE notification_id=? AND account_id=?",
+      [id, actor.id],
+    );
+    if (!result.affectedRows) fail(404, "NOT_FOUND");
+    return { status: 200, body: { notificationId: id, deleted: true } };
+  }
+
+  async clearNotifications(actor, body = {}) {
+    if (body?.all === true) {
+      await rows(
+        this.pool,
+        "DELETE FROM user_notification WHERE account_id=?",
+        [actor.id],
+      );
+    } else {
+      await rows(
+        this.pool,
+        "DELETE FROM user_notification WHERE account_id=? AND is_read=TRUE",
+        [actor.id],
+      );
+    }
+    return { status: 200, body: { cleared: true } };
+  }
+
   async findAlternativeStations(c, excludeStationId, connectorType, startAt, endAt) {
     const stations = await rows(
       c,
@@ -213,10 +242,8 @@ export class SmartFeatures {
           )
             fail(409, "ACTIVE_SESSION", "Bạn còn phiên chưa kết thúc.");
 
-          if (await one(c,
-            "SELECT 1 FROM booking_slot WHERE customer_id=? AND slot_start>=? AND slot_start<? LIMIT 1",
-            [actor.id, sqlTime(interval.startAt), sqlTime(interval.endAt)]))
-            fail(409, "SLOT_CONFLICT", "Bạn đã có lịch trùng khung giờ này.");
+          await this.ops.requireSettled(c, actor.id);
+          await this.ops.checkCustomerSlots(c, actor.id, interval.slots);
           if (await one(c,
             "SELECT 1 FROM booking_waitlist WHERE customer_id=? AND station_id=? AND status='WAITING' AND start_at=? AND end_at=? LIMIT 1",
             [actor.id, s.station_id, sqlTime(interval.startAt), sqlTime(interval.endAt)]))
@@ -392,6 +419,11 @@ export class SmartFeatures {
       if (await one(c, "SELECT 1 FROM charging_session WHERE open_customer=?", [w.customer_id])) continue;
       if (await one(c, "SELECT 1 FROM booking_slot WHERE customer_id=? AND slot_start>=? AND slot_start<? LIMIT 1",
         [w.customer_id, w.start_at, w.end_at])) continue;
+      try { await this.ops.requireSettled(c,w.customer_id); }
+      catch (e) {
+        if (["PAYMENT_REQUIRED","INVOICE_PENDING","BILLING_UNAVAILABLE"].includes(e.code)) continue;
+        throw e;
+      }
       for (const p of ports) {
         if (
           w.connector_type &&
@@ -460,11 +492,33 @@ export class SmartFeatures {
     return null;
   }
 
-  async utilizationAnalytics(actor) {
+  async livePower(actor,{stationId}) {
+    if (!["MANAGER","ADMIN"].includes(actor.role)) fail(403,"ACCESS_DENIED");
+    identifier(stationId);
+    const station=await one(this.pool,`SELECT station_id FROM station s WHERE s.station_id=? AND
+      (?='ADMIN' OR EXISTS (SELECT 1 FROM station_grant g WHERE g.station_id=s.station_id AND g.account_id=? AND g.enabled=TRUE))`,
+      [stationId,actor.role,actor.id]);
+    if (!station) fail(403,"ACCESS_DENIED");
+    return pillarHistory(this.pool,station.station_id,this.ops.now());
+  }
+
+  async utilizationAnalytics(actor, query = {}) {
     if (!["MANAGER", "ADMIN"].includes(actor.role))
       fail(403, "ACCESS_DENIED", "Chỉ quản lý hoặc quản trị viên được xem thống kê.");
     const nowMs = this.ops.now();
-    const from = nowMs - 7 * 86400000;
+    const rawWindow = String(query?.window || "2h");
+    const windowKey = ["2h", "24h", "7d"].includes(rawWindow) ? rawWindow : "2h";
+    const windowSpec =
+      windowKey === "7d"
+        ? { from: nowMs - 7 * 86400000, to: nowMs, label: "7 ngày gần nhất" }
+        : windowKey === "24h"
+          ? { from: nowMs - 24 * 3600000, to: nowMs, label: "24 giờ gần nhất" }
+          : { from: nowMs - 60 * 60000, to: nowMs + 60 * 60000, label: "2 giờ (trực tiếp)" };
+    const { from, to } = windowSpec;
+    const fromSql = sqlTime(from);
+    const toSql = sqlTime(to);
+    const nowSql = sqlTime(nowMs);
+
     // Aggregate each source separately so joins cannot multiply counts or energy.
     const data = await rows(this.pool, `
       WITH scope AS (
@@ -479,12 +533,19 @@ export class SmartFeatures {
         FROM opening_window GROUP BY station_id
       ), bookings AS (
         SELECT station_id, SUM(status IN ('CONFIRMED','IN_USE','COMPLETED')) valid_count,
-          SUM(status IN ('CONFIRMED','IN_USE')) active_count, SUM(status='CANCELLED') cancelled_count
+          SUM(status IN ('CONFIRMED','IN_USE')) active_count, SUM(status='CANCELLED') cancelled_count,
+          SUM(CASE WHEN status IN ('CONFIRMED','IN_USE','COMPLETED') AND start_at < ? AND end_at > ?
+            THEN GREATEST(0,TIMESTAMPDIFF(MICROSECOND,GREATEST(start_at,CAST(? AS DATETIME(6))),
+              LEAST(end_at,CAST(? AS DATETIME(6)))))
+            ELSE 0 END) book_used_us
         FROM booking GROUP BY station_id
       ), sessions AS (
         SELECT station_id, SUM(status='COMPLETED') completed_count,
           SUM(status='INTERRUPTED') interrupted_count,
           SUM(CASE WHEN status IN ('COMPLETED','INTERRUPTED') THEN final_energy_wh ELSE 0 END) wh,
+          SUM(CASE WHEN status IN ('COMPLETED','INTERRUPTED') THEN ROUND(final_energy_wh * price_vnd_per_kwh / 1000) ELSE 0 END) actual_rev_vnd,
+          SUM(CASE WHEN status IN ('COMPLETED','INTERRUPTED') AND COALESCE(finalized_at,stopped_at,started_at) >= ? AND COALESCE(finalized_at,stopped_at,started_at) < ?
+            THEN ROUND(final_energy_wh * price_vnd_per_kwh / 1000) ELSE 0 END) window_actual_rev_vnd,
           SUM(CASE WHEN started_at < ? AND (stopped_at IS NULL OR stopped_at > ?)
             THEN GREATEST(0,TIMESTAMPDIFF(MICROSECOND,GREATEST(started_at,CAST(? AS DATETIME(6))),
               LEAST(COALESCE(stopped_at,end_at),CAST(? AS DATETIME(6)))))
@@ -499,23 +560,150 @@ export class SmartFeatures {
         FROM booking WHERE status IN ('CONFIRMED','IN_USE','COMPLETED') GROUP BY station_id, hr
       )
       SELECT s.*, port_count, online_count, weekly_minutes, valid_count, active_count,
-        cancelled_count, completed_count, interrupted_count, wh, used_us, waiting_count, hr
+        cancelled_count, book_used_us, completed_count, interrupted_count, wh,
+        actual_rev_vnd, window_actual_rev_vnd, used_us, waiting_count, hr
       FROM scope s LEFT JOIN ports USING(station_id) LEFT JOIN hours_open USING(station_id)
       LEFT JOIN bookings USING(station_id) LEFT JOIN sessions USING(station_id)
       LEFT JOIN waiting USING(station_id) LEFT JOIN peaks pk ON pk.station_id=s.station_id AND pk.ranking=1
       ORDER BY s.station_id`,
-      [actor.role, actor.id, sqlTime(nowMs - 120000), sqlTime(nowMs), sqlTime(from),
-        sqlTime(from), sqlTime(nowMs), sqlTime(nowMs)]);
+      [actor.role, actor.id, sqlTime(nowMs - 120000),
+        toSql, fromSql, fromSql, toSql,
+        fromSql, toSql,
+        toSql, fromSql, fromSql, toSql,
+        sqlTime(nowMs - 3600000)]);
+
+    const scopedIds = data.map((s) => s.station_id);
+    const priceByStation = new Map();
+    const chargingByStation = new Map();
+    const scheduledByStation = new Map();
+    const timelineSessions = [];
+    const timelineBookings = [];
+
+    if (scopedIds.length) {
+      const ph = scopedIds.map(() => "?").join(",");
+      const tariffRows = await rows(
+        this.pool,
+        `SELECT station_id, price_vnd_per_kwh, effective_at, tariff_version
+         FROM tariff WHERE station_id IN (${ph}) AND effective_at<=?
+         ORDER BY station_id, effective_at DESC, tariff_version DESC`,
+        [...scopedIds, nowSql],
+      );
+      for (const t of tariffRows) {
+        if (!priceByStation.has(t.station_id)) {
+          priceByStation.set(t.station_id, Number(t.price_vnd_per_kwh || 0));
+        }
+      }
+
+      const openSessions = await rows(
+        this.pool,
+        `SELECT cs.station_id, cs.status, cs.accepted_at, cs.started_at, cs.end_at,
+                cs.last_energy_wh, cs.price_vnd_per_kwh, p.rated_power_w
+         FROM charging_session cs
+         JOIN port p ON p.port_id = cs.port_id
+         WHERE cs.station_id IN (${ph})
+           AND cs.status IN ('START_PENDING','CHARGING','STOP_PENDING','VERIFY_PENDING')`,
+        scopedIds,
+      );
+      for (const cs of openSessions) {
+        const startRef = cs.started_at || cs.accepted_at;
+        const durationSec = Math.max(0, (new Date(cs.end_at).getTime() - new Date(startRef).getTime()) / 1000);
+        const ratedW = Number(cs.rated_power_w || 0);
+        const lastWh = Number(cs.last_energy_wh || 0);
+        const price = Number(cs.price_vnd_per_kwh || priceByStation.get(cs.station_id) || 0);
+        const projectedWh = Math.max(lastWh, Math.round((ratedW * durationSec) / 3600));
+        const projectedVnd = Math.round((projectedWh * price) / 1000);
+        const accruedVnd = Math.round((lastWh * price) / 1000);
+        const entry = chargingByStation.get(cs.station_id) || { count: 0, projectedVnd: 0, accruedVnd: 0 };
+        entry.count += 1;
+        entry.projectedVnd += projectedVnd;
+        entry.accruedVnd += accruedVnd;
+        chargingByStation.set(cs.station_id, entry);
+        timelineSessions.push({
+          stationId: cs.station_id,
+          atMs: new Date(startRef).getTime(),
+          endMs: new Date(cs.end_at).getTime(),
+          actualVnd: 0,
+          projectedVnd,
+          isActive: true,
+        });
+      }
+
+      const upcomingBookings = await rows(
+        this.pool,
+        `SELECT b.station_id, b.start_at, b.end_at, p.rated_power_w
+         FROM booking b
+         JOIN port p ON p.port_id = b.port_id
+         WHERE b.station_id IN (${ph})
+           AND b.status='CONFIRMED'
+           AND b.session_id IS NULL
+           AND b.end_at > ?`,
+        [...scopedIds, nowSql],
+      );
+      for (const b of upcomingBookings) {
+        const startMs = new Date(b.start_at).getTime();
+        const endMs = new Date(b.end_at).getTime();
+        const durationSec = Math.max(0, (endMs - startMs) / 1000);
+        const ratedW = Number(b.rated_power_w || 0);
+        const price = priceByStation.get(b.station_id) || 0;
+        const projectedVnd = Math.round(((ratedW * durationSec) / 3600) * price / 1000);
+        const entry = scheduledByStation.get(b.station_id) || { count: 0, projectedVnd: 0 };
+        entry.count += 1;
+        entry.projectedVnd += projectedVnd;
+        scheduledByStation.set(b.station_id, entry);
+        timelineBookings.push({
+          stationId: b.station_id,
+          startMs,
+          endMs,
+          projectedVnd,
+        });
+      }
+
+      const finalizedInWindow = await rows(
+        this.pool,
+        `SELECT station_id, COALESCE(finalized_at, stopped_at, started_at) AS ref_at,
+                final_energy_wh, price_vnd_per_kwh
+         FROM charging_session
+         WHERE station_id IN (${ph})
+           AND status IN ('COMPLETED','INTERRUPTED')
+           AND COALESCE(finalized_at, stopped_at, started_at) >= ?
+           AND COALESCE(finalized_at, stopped_at, started_at) < ?`,
+        [...scopedIds, fromSql, toSql],
+      );
+      for (const fs of finalizedInWindow) {
+        const rev = Math.round((Number(fs.final_energy_wh || 0) * Number(fs.price_vnd_per_kwh || 0)) / 1000);
+        timelineSessions.push({
+          stationId: fs.station_id,
+          atMs: new Date(fs.ref_at).getTime(),
+          endMs: new Date(fs.ref_at).getTime(),
+          actualVnd: rev,
+          projectedVnd: 0,
+          isActive: false,
+        });
+      }
+    }
+
+    const power = await powerSummary(this.pool,nowMs);
     const stations = data.map(s => {
       const portCount = Number(s.port_count || 0);
       const waitlistCount = Number(s.waiting_count || 0);
-      const capacityMinutes = portCount * Number(s.weekly_minutes || 0);
-      const usedMinutes = Number(s.used_us || 0) / 60000000;
+      const weeklyMinutes = Number(s.weekly_minutes || 0);
+      const capacityMinutes =
+        windowKey === "2h"
+          ? portCount * 120
+          : windowKey === "24h"
+            ? portCount * (weeklyMinutes ? weeklyMinutes / 7 : 0)
+            : portCount * weeklyMinutes;
+      const usedMinutes = Math.max(Number(s.used_us || 0), Number(s.book_used_us || 0)) / 60000000;
       const utilizationPct = capacityMinutes ? Math.min(100, usedMinutes * 100 / capacityMinutes) : null;
       const hour = n => String(n % 24).padStart(2, "0") + ":00";
+      const ch = chargingByStation.get(s.station_id) || { count: 0, projectedVnd: 0, accruedVnd: 0 };
+      const sc = scheduledByStation.get(s.station_id) || { count: 0, projectedVnd: 0 };
+      const actualRevenueVnd = Number(s.actual_rev_vnd || 0);
+      const windowActualRevenueVnd = Number(s.window_actual_rev_vnd || 0);
       return {
         stationId: s.station_id, name: s.name, address: s.address, serviceStatus: s.service_status,
         portCount, onlinePorts: Number(s.online_count || 0),
+        power: power(s.station_id),
         totalBookings: Number(s.valid_count || 0), activeBookings: Number(s.active_count || 0),
         cancelledBookings: Number(s.cancelled_count || 0),
         completedSessions: Number(s.completed_count || 0),
@@ -523,6 +711,15 @@ export class SmartFeatures {
         waitlistCount, totalEnergyKwh: Number(s.wh || 0) / 1000,
         capacityMinutes, usedMinutes, utilizationPct,
         peakHour: s.hr == null ? "Chưa có dữ liệu" : hour(Number(s.hr)) + " – " + hour(Number(s.hr)+1),
+        currentPriceVndPerKwh: priceByStation.get(s.station_id) || 0,
+        activeSessionsCount: ch.count,
+        upcomingBookingsCount: sc.count,
+        actualRevenueVnd,
+        windowActualRevenueVnd,
+        chargingProjectedRevenueVnd: ch.projectedVnd,
+        chargingAccruedVnd: ch.accruedVnd,
+        scheduledProjectedRevenueVnd: sc.projectedVnd,
+        expectedRevenueVnd: ch.projectedVnd + sc.projectedVnd,
         ...classifyStationLoad({ utilizationPct, waitlistCount }),
       };
     });
@@ -530,9 +727,69 @@ export class SmartFeatures {
     stations.sort(
       (a, b) =>
         (b.utilizationPct ?? -1) - (a.utilizationPct ?? -1) ||
+        b.expectedRevenueVnd - a.expectedRevenueVnd ||
         b.waitlistCount - a.waitlistCount ||
         b.totalBookings - a.totalBookings,
     );
+
+    const bucketCount = windowKey === "2h" ? 4 : windowKey === "24h" ? 8 : 7;
+    const stepMs = (to - from) / bucketCount;
+    const fmtBucket = (ms) => {
+      const d = new Date(ms);
+      if (windowKey === "7d") {
+        return new Intl.DateTimeFormat("vi-VN", {
+          timeZone: "Asia/Ho_Chi_Minh",
+          day: "2-digit",
+          month: "2-digit",
+        }).format(d);
+      }
+      return new Intl.DateTimeFormat("vi-VN", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(d);
+    };
+    const revenueTimeline = [];
+    for (let i = 0; i < bucketCount; i++) {
+      const bStart = from + i * stepMs;
+      const bEnd = i === bucketCount - 1 ? to : from + (i + 1) * stepMs;
+      let actualVnd = 0;
+      let projectedVnd = 0;
+      let sessionsCnt = 0;
+      let bookingsCnt = 0;
+      for (const ts of timelineSessions) {
+        if (!ts.isActive) {
+          if (ts.atMs >= bStart && ts.atMs < bEnd) {
+            actualVnd += ts.actualVnd;
+            sessionsCnt += 1;
+          }
+        } else {
+          const overlapStart = Math.max(bStart, ts.atMs);
+          const overlapEnd = Math.min(bEnd, ts.endMs);
+          const totalDur = Math.max(1, ts.endMs - ts.atMs);
+          if (overlapEnd > overlapStart) {
+            projectedVnd += Math.round(ts.projectedVnd * ((overlapEnd - overlapStart) / totalDur));
+            sessionsCnt += 1;
+          }
+        }
+      }
+      for (const tb of timelineBookings) {
+        const overlapStart = Math.max(bStart, tb.startMs);
+        const overlapEnd = Math.min(bEnd, tb.endMs);
+        const totalDur = Math.max(1, tb.endMs - tb.startMs);
+        if (overlapEnd > overlapStart) {
+          projectedVnd += Math.round(tb.projectedVnd * ((overlapEnd - overlapStart) / totalDur));
+          bookingsCnt += 1;
+        }
+      }
+      revenueTimeline.push({
+        label: fmtBucket(bStart),
+        actualVnd,
+        projectedVnd,
+        sessions: sessionsCnt,
+        bookings: bookingsCnt,
+      });
+    }
 
     const overloadedStations = stations.filter(
       (s) => s.loadCategory === "OVERLOADED",
@@ -549,10 +806,23 @@ export class SmartFeatures {
       ? measured.reduce((sum, s) => sum + s.utilizationPct * s.capacityMinutes, 0) / capacity
       : null;
     const totalWaitlist = stations.reduce((sum, s) => sum + s.waitlistCount, 0);
+    const totalActualRevenueVnd = stations.reduce((sum, s) => sum + s.actualRevenueVnd, 0);
+    const totalWindowActualRevenueVnd = stations.reduce((sum, s) => sum + s.windowActualRevenueVnd, 0);
+    const totalChargingProjectedVnd = stations.reduce((sum, s) => sum + s.chargingProjectedRevenueVnd, 0);
+    const totalChargingAccruedVnd = stations.reduce((sum, s) => sum + s.chargingAccruedVnd, 0);
+    const totalScheduledProjectedVnd = stations.reduce((sum, s) => sum + s.scheduledProjectedRevenueVnd, 0);
+    const totalExpectedRevenueVnd = totalChargingProjectedVnd + totalScheduledProjectedVnd;
+    const totalActiveSessions = stations.reduce((sum, s) => sum + s.activeSessionsCount, 0);
+    const totalUpcomingBookings = stations.reduce((sum, s) => sum + s.upcomingBookingsCount, 0);
 
     return {
       generatedAt: iso(nowMs),
+      window: windowKey,
+      windowLabel: windowSpec.label,
       periodStart: iso(from),
+      periodEnd: iso(to),
+      thresholds: { highPct: 60, lowPct: 15, waitlistHigh: 1 },
+      revenueTimeline,
       summary: {
         totalStations: stations.length,
         overloadedCount: overloadedStations.length,
@@ -561,6 +831,14 @@ export class SmartFeatures {
         avgUtilizationPct,
         totalWaitlist,
         unclassifiedCount: stations.length - measured.length,
+        totalExpectedRevenueVnd,
+        totalChargingProjectedVnd,
+        totalChargingAccruedVnd,
+        totalScheduledProjectedVnd,
+        totalActualRevenueVnd,
+        totalWindowActualRevenueVnd,
+        totalActiveSessions,
+        totalUpcomingBookings,
         busiestStation: measured[0] || null,
         quietestStation: measured.at(-1) || null,
       },
@@ -990,6 +1268,30 @@ export class SmartFeatures {
           lcdNotifiedDevices: lcdSent,
         },
       };
+    });
+  }
+
+  async deleteCustomerReport(actor, reportId, correlationId = randomUUID()) {
+    if (!["MANAGER", "ADMIN"].includes(actor.role)) fail(403, "ACCESS_DENIED");
+    identifier(reportId);
+    return transaction(this.pool, async (c) => {
+      const r = await one(c, "SELECT * FROM customer_incident_report WHERE report_id=? FOR UPDATE", [reportId]);
+      if (!r) fail(404, "NOT_FOUND");
+      if (actor.role === "MANAGER") await this.ops.granted(c, actor, r.station_id);
+      const hasReply = Boolean(r.manager_reply && String(r.manager_reply).trim());
+      if (r.status !== "RESOLVED" && !hasReply) {
+        fail(409, "REPORT_NOT_RESPONDED", "Chỉ có thể xóa báo cáo sau khi đã phản hồi xong.");
+      }
+      await rows(c, "DELETE FROM customer_incident_report WHERE report_id=?", [reportId]);
+      await this.ops.audit(
+        c,
+        actor.id,
+        "CUSTOMER_REPORT_DELETED",
+        reportId,
+        { stationId: r.station_id, previousStatus: r.status },
+        correlationId,
+      );
+      return { status: 200, body: { reportId, deleted: true } };
     });
   }
 }

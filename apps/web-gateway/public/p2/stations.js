@@ -1,6 +1,7 @@
 import { ui, list, enc, openingFields, openingBody } from "./common.js";
 import { beginChange, quickStatusAction } from "./maintenance.js";
-import { STATION_PHOTOS, stationPhotoUrl } from "../map-view.js";
+import { STATION_PHOTOS, stationPhotoUrl } from "../map-view.js?v=status6";
+import { mountOpsMap } from "./ops-map.js?v=6";
 import { renderPagination } from "../pagination.js";
 import {
   requestDevicePosition,
@@ -14,6 +15,8 @@ const service = (value) =>
     OUT_OF_SERVICE: "Ngừng phục vụ",
     MAINTENANCE: "Đang bảo trì",
     DRAINING: "Đang xử lý phiên hiện có",
+    FIRE: "Sự cố cháy",
+    SHORT_CIRCUIT: "Sự cố ngắn mạch",
   })[value] || value;
 
 const statusTone = (value) =>
@@ -22,7 +25,17 @@ const statusTone = (value) =>
     MAINTENANCE: "is-warn",
     DRAINING: "is-warn",
     OUT_OF_SERVICE: "is-off",
+    FIRE: "is-fault",
+    SHORT_CIRCUIT: "is-fault",
   })[value] || "is-muted";
+
+const stationDisplayStatus = (st) =>
+  st?.faultKind || st?.effectiveStatus || st?.serviceStatus || "AVAILABLE";
+
+const isFault = (st) => {
+  const ds = stationDisplayStatus(st);
+  return ds === "FIRE" || ds === "SHORT_CIRCUIT";
+};
 
 function relativeAgo(isoTime, nowMs) {
   if (!isoTime) return "";
@@ -50,9 +63,11 @@ export async function stations(context) {
     const user = u.getUser();
     return user?.role === "MANAGER" && user.flags?.stationCreate === true;
   };
+  const mapHost = h("div", { class: "cfg-map-host" });
   const records = h("div", { class: "cfg-station-grid" });
   const pager = h("div", { class: "pager-wrap", hidden: "" });
   let pollTimer = null;
+  let statusMapCtrl = null;
   let allStations = [];
   let searchQuery = "";
   let statusFilter = "ALL";
@@ -61,6 +76,13 @@ export async function stations(context) {
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+  }
+
+  function destroyMap() {
+    if (statusMapCtrl) {
+      statusMapCtrl.destroy();
+      statusMapCtrl = null;
     }
   }
 
@@ -76,11 +98,13 @@ export async function stations(context) {
   const countAll = h("span", { class: "cfg-tab-count" }, "0");
   const countOk = h("span", { class: "cfg-tab-count" }, "0");
   const countPaused = h("span", { class: "cfg-tab-count" }, "0");
+  const countFault = h("span", { class: "cfg-tab-count" }, "0");
 
   const filterDefs = [
     ["ALL", "Tất cả", countAll],
     ["AVAILABLE", "Đang phục vụ", countOk],
     ["PAUSED", "Bảo trì / ngừng", countPaused],
+    ["FAULT", "Sự cố cháy / ngắn mạch", countFault],
   ];
   const filterBtns = filterDefs.map(([key, labelText, badgeEl]) =>
     h(
@@ -126,13 +150,33 @@ export async function stations(context) {
     ),
   );
 
-  target.replaceChildren(toolbar, records, pager);
+  target.replaceChildren(toolbar, mapHost, records, pager);
+
+  function ensureMap(stationsList) {
+    if (!mapHost.isConnected) return;
+    if (!statusMapCtrl) {
+      statusMapCtrl = mountOpsMap(mapHost, stationsList, {
+        title: "Bản đồ trạng thái các trạm quản lý",
+        height: 560,
+        actionLabel: "Cấu hình trạm",
+        onEditStation: (stationId) => {
+          destroyMap();
+          detail(stationId);
+        },
+      });
+    } else {
+      statusMapCtrl.update(stationsList, { refit: true });
+    }
+  }
 
   function drawFiltered(page = 1) {
     const filtered = allStations.filter((st) => {
-      if (statusFilter === "AVAILABLE" && st.serviceStatus !== "AVAILABLE")
+      const ds = stationDisplayStatus(st);
+      if (statusFilter === "AVAILABLE" && ds !== "AVAILABLE")
         return false;
-      if (statusFilter === "PAUSED" && st.serviceStatus === "AVAILABLE")
+      if (statusFilter === "PAUSED" && (ds === "AVAILABLE" || isFault(st)))
+        return false;
+      if (statusFilter === "FAULT" && !isFault(st))
         return false;
       if (
         searchQuery &&
@@ -143,6 +187,7 @@ export async function stations(context) {
         return false;
       return true;
     });
+    ensureMap(filtered);
     if (!filtered.length) {
       pager.replaceChildren();
       pager.hidden = true;
@@ -164,7 +209,16 @@ export async function stations(context) {
       unitLabel: "trạm",
       scrollAnchor: toolbar,
       renderItem: (station) => {
-        const stTone = statusTone(station.serviceStatus || "AVAILABLE");
+        const ds = stationDisplayStatus(station);
+        const stTone = statusTone(ds);
+        const ps = station.pillarsSummary;
+        const statusLabel = isFault(station)
+          ? station.faultLabel || service(ds)
+          : service(ds);
+        const pillarMeta =
+          ps && ps.total > 0
+            ? `${ps.available}/${ps.total} trụ sẵn sàng${ps.fault > 0 ? ` · ${ps.fault} trụ sự cố` : ""}`
+            : null;
         const card = h(
           "article",
           {
@@ -191,22 +245,32 @@ export async function stations(context) {
                 { class: "muted" },
                 station.address || "Trạm được phân công quản lý",
               ),
-              pill(service(station.serviceStatus || "AVAILABLE"), stTone),
+              pill(statusLabel, stTone),
             ),
           ),
           h(
             "div",
             { class: "cfg-station-foot" },
-            station.priceVndPerKwh
-              ? h(
-                  "span",
-                  { class: "cfg-price-chip" },
-                  `${u.money(station.priceVndPerKwh)} / kWh`,
-                )
-              : h("span", { class: "muted", style: "font-size:.8rem" }, "Sẵn sàng cấu hình"),
+            h(
+              "div",
+              { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+              station.priceVndPerKwh
+                ? h(
+                    "span",
+                    { class: "cfg-price-chip" },
+                    `${u.money(station.priceVndPerKwh)} / kWh`,
+                  )
+                : h("span", { class: "muted", style: "font-size:.8rem" }, "Sẵn sàng cấu hình"),
+              pillarMeta
+                ? h("span", { class: "muted", style: "font-size:.78rem;font-weight:600" }, pillarMeta)
+                : null,
+            ),
             u.button(
               "Cấu hình trạm →",
-              () => detail(station.stationId),
+              () => {
+                destroyMap();
+                detail(station.stationId);
+              },
               "primary small",
             ),
           ),
@@ -222,11 +286,15 @@ export async function stations(context) {
       allStations = list(data);
       countAll.textContent = String(allStations.length);
       countOk.textContent = String(
-        allStations.filter((s) => s.serviceStatus === "AVAILABLE").length,
+        allStations.filter((s) => stationDisplayStatus(s) === "AVAILABLE").length,
       );
       countPaused.textContent = String(
-        allStations.filter((s) => s.serviceStatus !== "AVAILABLE").length,
+        allStations.filter((s) => {
+          const ds = stationDisplayStatus(s);
+          return ds !== "AVAILABLE" && !isFault(s);
+        }).length,
       );
+      countFault.textContent = String(allStations.filter(isFault).length);
       drawFiltered(1);
     });
   }
@@ -277,9 +345,12 @@ export async function stations(context) {
       const file = fileInput.files?.[0];
       if (!file) return;
       if (file.size > 3.5 * 1024 * 1024) {
+        uploadStatus.style.color = "var(--danger, #dc2626)";
         uploadStatus.textContent = "Ảnh vượt quá 3.5 MB. Vui lòng chọn ảnh nhẹ hơn.";
+        fileInput.value = "";
         return;
       }
+      uploadStatus.style.color = "";
       uploadStatus.textContent = "Đang tải ảnh lên…";
       try {
         const dataUrl = await new Promise((resolve, reject) => {
@@ -292,9 +363,13 @@ export async function stations(context) {
           dataUrl,
         });
         selectPhoto(uploaded.imageUrl);
+        uploadStatus.style.color = "var(--forest, #0f766e)";
         uploadStatus.textContent = `Đã tải lên: ${file.name}`;
       } catch (err) {
+        uploadStatus.style.color = "var(--danger, #dc2626)";
         uploadStatus.textContent = err.message || "Tải ảnh thất bại.";
+      } finally {
+        fileInput.value = "";
       }
     });
 
@@ -1380,9 +1455,15 @@ export async function stations(context) {
           ports.append(portCard);
         }
 
+        const needsActivePort = !pillar.ports?.some(port => port.serviceStatus === "AVAILABLE");
+        const activationHint = pillar.ports?.length
+          ? "Chờ thiết bị kết nối, chọn “Bật phục vụ cổng” cho ít nhất một cổng, sau đó bật phục vụ trụ."
+          : "Thêm cổng sạc và bật phục vụ cổng trước khi bật trụ.";
         const pillarCard = u.card(
           pillar.label || pillar.code,
           `${(pillar.ports || []).length} cổng sạc`,
+          !pillarJob && pillar.serviceStatus !== "AVAILABLE" && needsActivePort
+            ? u.note(activationHint) : null,
           pillarJob
             ? u.note(
                 `Đang có hồ sơ bảo trì trụ: ${pillarJob.reason || "Chưa ghi lý do"}${stationJob ? " (cần phục vụ lại trạm trước)" : ""}`,
@@ -1406,13 +1487,7 @@ export async function stations(context) {
                         detail(id),
                       ),
                     "primary",
-                    !(pillar.ports || []).length
-                      ? {
-                          disabled: true,
-                          title:
-                            "Cần thêm ít nhất 1 cổng sạc trước khi bật phục vụ trụ",
-                        }
-                      : {},
+                    needsActivePort ? { disabled: true, title: activationHint } : {},
                   )
                 : null,
             u.button("Thêm cổng", () => addPort(station, pillar)),

@@ -105,6 +105,15 @@ export function createApp({ store, internalKey, sessionTtlMs = 86400000 }) {
       throw new ApiError(403, "ACCESS_DENIED", "Không có quyền truy cập.");
     res.json(await store.listAudit(req.get("X-Account-Id"), req.query));
   });
+  app.post("/internal/v1/reauth", async (req,res) => {
+    const id = req.get("X-Account-Id"), password = req.body?.password;
+    if (!id || typeof password !== "string" || !password || password.length>256) throw invalid();
+    const identifier = await store.identifierFor(id);
+    const account = identifier && await store.authenticate(identifier,password,verifyPassword);
+    if (account?.throttled) throw new ApiError(429,"LOGIN_THROTTLED","Thử lại sau 15 phút.");
+    if (account?.accountId !== id) throw new ApiError(403,"PASSWORD_INVALID","Mật khẩu tài khoản không đúng.");
+    res.json({verified:true});
+  });
   app.post("/api/v1/auth/login", async (req, res) => {
     const { identifier, password } = req.body || {};
     if (

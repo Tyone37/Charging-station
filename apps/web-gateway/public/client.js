@@ -57,8 +57,16 @@ export function createApiClient({
         // Credential-bearing account creation must never put a password in
         // sessionStorage keys. An ambiguous request can retry within this page;
         // after reload UNIQUE identifier still prevents a second account.
-        persistIntent = options.body?.password === undefined;
-        storageKey = `ev-action:${user?.accountId}:${method}:${path}:${request.body}`;
+        persistIntent =
+          options.body?.password === undefined &&
+          !path.endsWith("/rating") &&
+          !path.startsWith("/wallet/security") &&
+          !path.includes("/upload-image");
+        if (path.startsWith("/wallet/")) {
+          const {pin,newPin,password,...intent} = options.body || {};
+          storageKey = "wallet:"+user?.accountId+":"+path+":"+JSON.stringify(intent);
+        }
+        storageKey ??= `ev-action:${user?.accountId}:${method}:${path}:${request.body}`;
         headers["Idempotency-Key"] =
           (persistIntent ? read(storageKey) : null) ||
           pending.get(storageKey) ||
@@ -97,7 +105,15 @@ export function createApiClient({
         body,
         { status: response.status },
       );
-      if (response.status === 401 && path !== "/auth/login") onSessionExpired();
+      if (
+        response.status === 401 &&
+        path !== "/auth/login" &&
+        path !== "/auth/register" &&
+        path !== "/auth/me" &&
+        getUser?.()
+      ) {
+        onSessionExpired();
+      }
       throw error;
     }
     return body;

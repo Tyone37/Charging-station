@@ -77,14 +77,37 @@ export function stationPhotoUrl(stationId, imageUrl) {
 }
 export { STATION_PHOTOS };
 
-function pinTone(station) {
-  if (station.serviceStatus && station.serviceStatus !== "AVAILABLE") return "pin-off";
+const PILLAR_STATUS_META = {
+  FIRE: { label: "Sự cố cháy", tone: "is-fault" },
+  SHORT_CIRCUIT: { label: "Sự cố ngắn mạch", tone: "is-fault" },
+  MAINTENANCE: { label: "Bảo trì", tone: "is-warn" },
+  OUT_OF_SERVICE: { label: "Tạm ngừng", tone: "is-off" },
+  BUSY: { label: "Đang kín cổng", tone: "is-warn" },
+  AVAILABLE: { label: "Sẵn sàng", tone: "is-ok" },
+};
+
+function isFaultStation(station) {
+  const eff = station?.effectiveStatus || station?.serviceStatus;
+  return (
+    eff === "FIRE" ||
+    eff === "SHORT_CIRCUIT" ||
+    station?.faultKind === "FIRE" ||
+    station?.faultKind === "SHORT_CIRCUIT"
+  );
+}
+
+function pinTone(station, showFaults = false) {
+  if (showFaults && isFaultStation(station)) return "pin-fault";
+  const eff = station?.effectiveStatus || station?.serviceStatus;
+  if (eff === "FIRE" || eff === "SHORT_CIRCUIT" || eff === "MAINTENANCE" || eff === "OUT_OF_SERVICE") return "pin-off";
+  if (eff && eff !== "AVAILABLE") return "pin-off";
   if (station.availablePorts === 0 && station.totalPorts > 0) return "pin-warn";
   return "pin-ok";
 }
 
-function pinHexColor(station) {
-  const tone = pinTone(station);
+function pinHexColor(station, showFaults = false) {
+  const tone = pinTone(station, showFaults);
+  if (tone === "pin-fault") return "#dc2626";
   if (tone === "pin-off") return "#ef4444";
   if (tone === "pin-warn") return "#f59e0b";
   return "#10b981";
@@ -98,13 +121,30 @@ function moneyVnd(value) {
   }
 }
 
-function stationStateInfo(station) {
-  if (station.serviceStatus && station.serviceStatus !== "AVAILABLE") {
+function stationStateInfo(station, showFaults = false) {
+  const eff = station?.effectiveStatus || station?.serviceStatus;
+  if (showFaults && (eff === "FIRE" || station?.faultKind === "FIRE")) {
+    return {
+      cardTone: "tone-fault",
+      pinClass: "pin-fault",
+      pillTone: "is-fault",
+      label: station?.faultLabel || "Sự cố cháy",
+    };
+  }
+  if (showFaults && (eff === "SHORT_CIRCUIT" || station?.faultKind === "SHORT_CIRCUIT")) {
+    return {
+      cardTone: "tone-fault",
+      pinClass: "pin-fault",
+      pillTone: "is-fault",
+      label: station?.faultLabel || "Sự cố ngắn mạch",
+    };
+  }
+  if (eff && eff !== "AVAILABLE") {
     return {
       cardTone: "tone-off",
       pinClass: "pin-off",
       pillTone: "is-off",
-      label: station.serviceStatus === "MAINTENANCE" ? "Đang bảo trì" : "Ngừng phục vụ",
+      label: eff === "MAINTENANCE" ? "Đang bảo trì" : "Tạm ngừng phục vụ",
     };
   }
   if (station.availablePorts === 0 && station.totalPorts > 0) {
@@ -119,7 +159,7 @@ function stationStateInfo(station) {
     cardTone: "tone-ok",
     pinClass: "pin-ok",
     pillTone: "is-ok",
-    label: "Sẵn sàng phục vụ",
+    label: "Còn cổng trống",
   };
 }
 
@@ -132,8 +172,9 @@ const SVG_ICONS = {
   nav: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="3 11 22 2 13 21 11 13 3 11"/></svg>`,
 };
 
-function buildPopupNode(s, onSelectStation) {
-  const st = stationStateInfo(s);
+function buildPopupNode(s, onSelectStation, opts = {}) {
+  const showFaults = Boolean(opts.showFaults);
+  const st = stationStateInfo(s, showFaults);
   const popupRoot = document.createElement("div");
   popupRoot.className = `state-card map-popup-card has-photo ${st.cardTone}`;
 
@@ -178,16 +219,41 @@ function buildPopupNode(s, onSelectStation) {
   addr.innerHTML = SVG_ICONS.pin;
   addr.append(addrText);
 
+  let faultBanner = null;
+  if (showFaults && (s.faultKind || s.faultReason)) {
+    faultBanner = document.createElement("div");
+    faultBanner.className = "map-popup-fault-banner";
+    const strong = document.createElement("strong");
+    strong.textContent =
+      s.faultLabel ||
+      (s.faultKind === "SHORT_CIRCUIT" ? "Cảnh báo ngắn mạch" : "Cảnh báo cháy");
+    faultBanner.append(strong);
+    if (s.faultReason) {
+      const reason = document.createElement("span");
+      reason.textContent = s.faultReason;
+      faultBanner.append(reason);
+    }
+  }
+
   const infoGrid = document.createElement("div");
   infoGrid.className = "map-popup-info-grid";
 
+  const priceVal = s.currentPriceVndPerKwh ?? s.priceVndPerKwh;
   const priceBox = document.createElement("div");
   priceBox.className = "map-popup-info-box is-price";
-  priceBox.innerHTML = `<div class="map-popup-info-label">${SVG_ICONS.bolt}<span>Đơn giá sạc</span></div><strong>${moneyVnd(s.currentPriceVndPerKwh)}<small>/ kWh</small></strong>`;
+  priceBox.innerHTML = `<div class="map-popup-info-label">${SVG_ICONS.bolt}<span>Đơn giá sạc</span></div><strong>${moneyVnd(priceVal)}<small>/ kWh</small></strong>`;
 
-  const avail = Number(s.availablePorts ?? 0);
   const total = Number(s.totalPorts ?? 0);
-  const ratio = total > 0 ? Math.round((avail / total) * 100) : 100;
+  const avail =
+    st.pinClass === "pin-off" || st.pinClass === "pin-fault"
+      ? 0
+      : Number(s.availablePorts ?? 0);
+  const ratio =
+    st.pinClass === "pin-off" || st.pinClass === "pin-fault"
+      ? 0
+      : total > 0
+        ? Math.round((avail / total) * 100)
+        : 100;
   const portBox = document.createElement("div");
   portBox.className = "map-popup-info-box";
   const portsText = total > 0 ? `${avail} / ${total} <small>cổng</small>` : "Sẵn sàng";
@@ -197,6 +263,29 @@ function buildPopupNode(s, onSelectStation) {
 
   const meta = document.createElement("div");
   meta.className = "map-popup-meta";
+
+  const ps = s.pillarsSummary;
+  if (ps && ps.total > 0) {
+    if (showFaults && ps.fault > 0) {
+      const fChip = document.createElement("span");
+      fChip.className = "map-popup-chip is-fault";
+      fChip.innerHTML = `${SVG_ICONS.bolt}<span>${ps.fault}/${ps.total} trụ sự cố</span>`;
+      meta.append(fChip);
+    }
+    if (ps.maintenance > 0 && st.pinClass !== "pin-off") {
+      const pChip = document.createElement("span");
+      pChip.className = "map-popup-chip is-warn";
+      pChip.innerHTML = `${SVG_ICONS.bolt}<span>${ps.maintenance}/${ps.total} trụ bảo trì</span>`;
+      meta.append(pChip);
+    }
+    const pausedCount = (ps.outOfService || 0) + (showFaults ? 0 : (ps.fault || 0));
+    if (pausedCount > 0 && st.pinClass !== "pin-off") {
+      const oChip = document.createElement("span");
+      oChip.className = "map-popup-chip is-off";
+      oChip.innerHTML = `${SVG_ICONS.bolt}<span>${pausedCount}/${ps.total} trụ tạm ngừng</span>`;
+      meta.append(oChip);
+    }
+  }
 
   if (Number.isFinite(s.distanceKm)) {
     const dist = document.createElement("span");
@@ -214,16 +303,54 @@ function buildPopupNode(s, onSelectStation) {
     meta.append(c);
   }
 
+  let pillarsList = null;
+  if (showFaults && Array.isArray(s.pillars) && s.pillars.length > 0) {
+    pillarsList = document.createElement("div");
+    pillarsList.className = "map-popup-pillars";
+    for (const pl of s.pillars.slice(0, 6)) {
+      const pm = PILLAR_STATUS_META[pl.status] || {
+        label: pl.status || "Sẵn sàng",
+        tone: "is-ok",
+      };
+      const row = document.createElement("div");
+      row.className = `map-popup-pillar-row ${pm.tone}`;
+      const left = document.createElement("span");
+      left.className = "map-popup-pillar-name";
+      const dot = document.createElement("i");
+      dot.className = `map-popup-pillar-dot ${pm.tone}`;
+      const labelEl = document.createElement("span");
+      labelEl.textContent = pl.label || pl.code || "Trụ sạc";
+      left.append(dot, labelEl);
+      const right = document.createElement("span");
+      right.className = "map-popup-pillar-state";
+      right.textContent = pl.faultLabel || pm.label;
+      row.append(left, right);
+      pillarsList.append(row);
+    }
+    if (s.pillars.length > 6) {
+      const more = document.createElement("div");
+      more.className = "map-popup-pillar-more";
+      more.textContent = `+${s.pillars.length - 6} trụ khác`;
+      pillarsList.append(more);
+    }
+  }
+
   const actions = document.createElement("div");
   actions.className = "map-popup-actions";
 
-  const bookBtn = document.createElement("button");
-  bookBtn.type = "button";
-  bookBtn.className = "map-popup-btn primary";
-  bookBtn.innerHTML = `<span>Chọn cổng</span>${SVG_ICONS.arrow}`;
-  bookBtn.addEventListener("click", () => {
-    if (onSelectStation) onSelectStation(s.stationId);
-  });
+  const actionLabel =
+    opts.actionLabel === undefined ? "Chọn cổng" : opts.actionLabel;
+  if (actionLabel !== null && onSelectStation) {
+    const bookBtn = document.createElement("button");
+    bookBtn.type = "button";
+    bookBtn.className = "map-popup-btn primary";
+    const span = document.createElement("span");
+    span.textContent = actionLabel;
+    bookBtn.append(span);
+    bookBtn.insertAdjacentHTML("beforeend", SVG_ICONS.arrow);
+    bookBtn.addEventListener("click", () => onSelectStation(s.stationId));
+    actions.append(bookBtn);
+  }
 
   const dirLink = document.createElement("a");
   dirLink.className = "map-popup-btn secondary";
@@ -231,9 +358,13 @@ function buildPopupNode(s, onSelectStation) {
   dirLink.target = "_blank";
   dirLink.rel = "noopener noreferrer";
   dirLink.innerHTML = `${SVG_ICONS.nav}<span>Chỉ đường</span>`;
+  actions.append(dirLink);
 
-  actions.append(bookBtn, dirLink);
-  body.append(head, addr, infoGrid, meta, actions);
+  body.append(head, addr);
+  if (faultBanner) body.append(faultBanner);
+  body.append(infoGrid, meta);
+  if (pillarsList) body.append(pillarsList);
+  body.append(actions);
   popupRoot.append(cover, body);
   return popupRoot;
 }
@@ -401,6 +532,7 @@ function renderWithGoogle(maps, container, stations, onSelectStation, center) {
         mapTypeIds: ["hybrid", "satellite", "roadmap", "terrain"],
       },
       streetViewControl: true,
+      gestureHandling: "cooperative",
       fullscreenControl: false,
     });
     gInfoWindow = new maps.InfoWindow();
@@ -464,6 +596,30 @@ function renderWithGoogle(maps, container, stations, onSelectStation, center) {
   }
 }
 
+function installWheelHint(map) {
+  const container = map.getContainer();
+  const hint = document.createElement("div");
+  hint.className = "map-wheel-hint";
+  hint.textContent = "Giữ Ctrl và lăn chuột để phóng to hoặc thu nhỏ bản đồ";
+  hint.hidden = true;
+  container.append(hint);
+  let timer;
+  function onWheel(event) {
+    clearTimeout(timer);
+    hint.hidden = event.ctrlKey;
+    if (event.ctrlKey) return;
+    // Skip Leaflet's wheel handler while preserving native page scrolling.
+    event.stopImmediatePropagation();
+    timer = setTimeout(() => { hint.hidden = true; }, 1500);
+  }
+  container.addEventListener("wheel", onWheel, { capture: true, passive: true });
+  map.once("unload", () => {
+    container.removeEventListener("wheel", onWheel, true);
+    clearTimeout(timer);
+    hint.remove();
+  });
+}
+
 function renderWithLeafletGoogleTiles(container, stations, onSelectStation, center) {
   if (typeof window.L === "undefined") return;
   mapEngine = "leaflet";
@@ -478,6 +634,7 @@ function renderWithLeafletGoogleTiles(container, stations, onSelectStation, cent
       scrollWheelZoom: true,
       zoomControl: false,
     });
+    installWheelHint(lMap);
     const LocateControl = window.L.Control.extend({
       options: { position: "bottomright" },
       onAdd() {
@@ -856,4 +1013,564 @@ export async function showNearestRoute(station) {
     clearTimeout(timeout);
     if(routeRequest===controller)routeRequest=null;
   }
+}
+
+const PORT_STATUS_META = {
+  AVAILABLE: { label: "Trống", tone: "is-ok" },
+  BUSY: { label: "Đang sạc", tone: "is-busy" },
+  MAINTENANCE: { label: "Bảo trì", tone: "is-warn" },
+  OUT_OF_SERVICE: { label: "Ngừng", tone: "is-off" },
+  OFFLINE: { label: "Mất tín hiệu", tone: "is-muted" },
+  FIRE: { label: "Sự cố cháy", tone: "is-fault" },
+  SHORT_CIRCUIT: { label: "Ngắn mạch", tone: "is-fault" },
+};
+
+function formatKw(ratedPowerW) {
+  const w = Number(ratedPowerW);
+  if (!Number.isFinite(w) || w <= 0) return "";
+  const kw = w / 1000;
+  return `${kw % 1 === 0 ? kw : kw.toFixed(1)} kW`;
+}
+
+export function mountStatusMap(
+  hostEl,
+  stations = [],
+  { title = "Bản đồ trạng thái trạm & trụ sạc", height = 600, onSelectStation = null, actionLabel = "Cấu hình trạm" } = {},
+) {
+  const wrap = document.createElement("section");
+  wrap.className = "map-section admin-status-map";
+  wrap.setAttribute("aria-label", title);
+
+  const toolbar = document.createElement("div");
+  toolbar.className = "map-toolbar";
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "map-toolbar-title";
+  titleWrap.innerHTML = SVG_ICONS.pin;
+  const titleText = document.createElement("span");
+  titleText.textContent = title;
+  titleWrap.append(titleText);
+
+  const modeActions = document.createElement("div");
+  modeActions.className = "actions";
+  modeActions.style.gap = "6px";
+  modeActions.setAttribute("role", "group");
+  modeActions.setAttribute("aria-label", "Chế độ bản đồ");
+
+  const hybridBtn = document.createElement("button");
+  hybridBtn.type = "button";
+  hybridBtn.className = "button primary small";
+  hybridBtn.textContent = "Vệ tinh";
+
+  const roadBtn = document.createElement("button");
+  roadBtn.type = "button";
+  roadBtn.className = "button secondary small";
+  roadBtn.textContent = "Đường phố";
+
+  const fsBtn = document.createElement("button");
+  fsBtn.type = "button";
+  fsBtn.className = "button secondary small";
+  fsBtn.textContent = "⛶ Phóng to";
+  fsBtn.title = "Phóng to bản đồ toàn màn hình";
+  fsBtn.setAttribute("aria-pressed", "false");
+
+  modeActions.append(hybridBtn, roadBtn, fsBtn);
+  toolbar.append(titleWrap, modeActions);
+
+  const stage = document.createElement("div");
+  stage.className = "admin-status-map-stage";
+
+  const canvas = document.createElement("div");
+  canvas.className = "admin-status-map-canvas";
+  canvas.style.height = `${height}px`;
+
+  // Floating left drawer shown in fullscreen mode
+  const drawer = document.createElement("aside");
+  drawer.className = "asm-fs-drawer";
+  drawer.setAttribute("aria-label", "Danh sách trạm, trụ và cổng sạc");
+
+  const drawerHead = document.createElement("div");
+  drawerHead.className = "asm-fs-head";
+  const drawerTitleWrap = document.createElement("div");
+  drawerTitleWrap.className = "asm-fs-title";
+  const drawerTitle = document.createElement("strong");
+  drawerTitle.textContent = "Trạm, trụ & cổng sạc";
+  const drawerCount = document.createElement("span");
+  drawerCount.className = "asm-fs-badge";
+  drawerCount.textContent = "0";
+  drawerTitleWrap.append(drawerTitle, drawerCount);
+
+  const collapseBtn = document.createElement("button");
+  collapseBtn.type = "button";
+  collapseBtn.className = "asm-fs-close";
+  collapseBtn.setAttribute("aria-label", "Thu gọn danh sách");
+  collapseBtn.title = "Thu gọn danh sách";
+  collapseBtn.textContent = "✕";
+  drawerHead.append(drawerTitleWrap, collapseBtn);
+
+  const drawerSearch = document.createElement("input");
+  drawerSearch.type = "search";
+  drawerSearch.className = "asm-fs-search";
+  drawerSearch.placeholder = "Tìm trạm, địa chỉ, trụ, cổng…";
+  drawerSearch.setAttribute("aria-label", "Tìm trạm, trụ hoặc cổng sạc");
+
+  const drawerFilters = document.createElement("div");
+  drawerFilters.className = "asm-fs-filters";
+  drawerFilters.setAttribute("role", "group");
+  drawerFilters.setAttribute("aria-label", "Lọc trạng thái trạm");
+
+  const drawerList = document.createElement("div");
+  drawerList.className = "asm-fs-list";
+
+  drawer.append(drawerHead, drawerSearch, drawerFilters, drawerList);
+
+  const reopenBtn = document.createElement("button");
+  reopenBtn.type = "button";
+  reopenBtn.className = "asm-fs-reopen";
+  reopenBtn.hidden = true;
+  reopenBtn.innerHTML = `${SVG_ICONS.pin}<span>Danh sách trạm &amp; trụ</span>`;
+
+  stage.append(canvas, drawer, reopenBtn);
+
+  const legend = document.createElement("div");
+  legend.className = "map-legend";
+  legend.setAttribute("role", "group");
+  legend.setAttribute("aria-label", "Chú giải trạng thái trụ và trạm");
+  legend.innerHTML = [
+    '<span><i class="map-legend-dot ok"></i>Còn cổng trống</span>',
+    '<span><i class="map-legend-dot warn"></i>Đang kín cổng</span>',
+    '<span><i class="map-legend-dot off"></i>Bảo trì / tạm ngừng</span>',
+    '<span><i class="map-legend-dot fault"></i>Sự cố cháy / ngắn mạch</span>',
+    '<span class="map-zoom-guide" aria-label="Giữ Ctrl và lăn chuột để phóng to hoặc thu nhỏ bản đồ">Giữ <kbd>Ctrl</kbd> + lăn chuột để phóng to / thu nhỏ</span>',
+  ].join("");
+
+  wrap.append(toolbar, stage, legend);
+  hostEl.replaceChildren(wrap);
+
+  let mode = "hybrid";
+  let tileLayer = null;
+  let markersLayer = null;
+  let map = null;
+  let destroyed = false;
+  let resizeTimer = null;
+  let fitDone = false;
+  let isFullscreen = false;
+  let prevOverflow = "";
+  let drawerCollapsed = false;
+  let drawerQuery = "";
+  let drawerFilter = "ALL";
+  let expandedStationId = null;
+  let currentStations = Array.isArray(stations) ? stations : [];
+  const markers = new Map();
+
+  const filterMeta = [
+    ["ALL", "Tất cả"],
+    ["AVAILABLE", "Hoạt động"],
+    ["PAUSED", "Bảo trì"],
+    ["FAULT", "Sự cố"],
+  ];
+
+  const popupOptions = () => {
+    const size = map ? map.getSize() : { x: 900, y: height };
+    const leftPad = isFullscreen && !drawerCollapsed && size.x > 640 ? 390 : 24;
+    return {
+      maxWidth: Math.min(350, Math.max(240, size.x - leftPad - 24)),
+      maxHeight: Math.max(440, size.y - 56),
+      autoPan: true,
+      autoPanPaddingTopLeft: [leftPad, 24],
+      autoPanPaddingBottomRight: [24, 36],
+      keepInView: true,
+      className: "cardloangmau-popup",
+    };
+  };
+
+  const stationSelectHandler = onSelectStation
+    ? (stationId) => {
+        if (isFullscreen) setFullscreen(false);
+        onSelectStation(stationId);
+      }
+    : null;
+
+  const setDrawerCollapsed = (collapsed) => {
+    drawerCollapsed = Boolean(collapsed);
+    drawer.classList.toggle("is-collapsed", drawerCollapsed);
+    reopenBtn.hidden = !isFullscreen || !drawerCollapsed;
+  };
+
+  collapseBtn.addEventListener("click", () => setDrawerCollapsed(true));
+  reopenBtn.addEventListener("click", () => setDrawerCollapsed(false));
+
+  const applyTiles = (nextMode) => {
+    mode = nextMode === "roadmap" ? "roadmap" : "hybrid";
+    hybridBtn.className = `button ${mode === "hybrid" ? "primary" : "secondary"} small`;
+    roadBtn.className = `button ${mode === "roadmap" ? "primary" : "secondary"} small`;
+    if (!map || !window.L) return;
+    if (tileLayer) map.removeLayer(tileLayer);
+    const lyrs = mode === "hybrid" ? "y" : "m";
+    tileLayer = window.L.tileLayer(
+      `https://mt{s}.google.com/vt/lyrs=${lyrs}&x={x}&y={y}&z={z}&hl=vi`,
+      {
+        subdomains: ["0", "1", "2", "3"],
+        maxZoom: 20,
+        attribution: "&copy; Google Maps",
+      },
+    ).addTo(map);
+  };
+
+  const setFullscreen = (next) => {
+    const target = Boolean(next);
+    if (target === isFullscreen) return;
+    isFullscreen = target;
+    if (isFullscreen) {
+      prevOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      wrap.classList.add("is-fullscreen");
+      setDrawerCollapsed(false);
+      renderDrawer();
+    } else {
+      document.body.style.overflow = prevOverflow;
+      wrap.classList.remove("is-fullscreen");
+      reopenBtn.hidden = true;
+    }
+    fsBtn.textContent = isFullscreen ? "✕ Thu nhỏ" : "⛶ Phóng to";
+    fsBtn.title = isFullscreen ? "Thu nhỏ bản đồ (Esc)" : "Phóng to bản đồ toàn màn hình";
+    fsBtn.setAttribute("aria-pressed", String(isFullscreen));
+    fsBtn.className = `button ${isFullscreen ? "primary" : "secondary"} small`;
+    requestAnimationFrame(() => {
+      if (destroyed || !map) return;
+      map.invalidateSize({ animate: false, pan: false });
+      for (const marker of markers.values()) {
+        const popup = marker.getPopup();
+        if (popup) Object.assign(popup.options, popupOptions());
+        if (marker.isPopupOpen()) popup.update();
+      }
+    });
+  };
+
+  const onKeyDown = (e) => {
+    if (e.key === "Escape" && isFullscreen) setFullscreen(false);
+  };
+  document.addEventListener("keydown", onKeyDown);
+
+  hybridBtn.addEventListener("click", () => applyTiles("hybrid"));
+  roadBtn.addEventListener("click", () => applyTiles("roadmap"));
+  fsBtn.addEventListener("click", () => setFullscreen(!isFullscreen));
+
+  const stationEff = (s) => s?.faultKind || s?.effectiveStatus || s?.serviceStatus || "AVAILABLE";
+  const matchesDrawerFilter = (s, key) => {
+    const eff = stationEff(s);
+    if (key === "AVAILABLE") return eff === "AVAILABLE";
+    if (key === "PAUSED") return eff !== "AVAILABLE" && !isFaultStation(s);
+    if (key === "FAULT") return isFaultStation(s);
+    return true;
+  };
+
+  const focusStation = (stationId, { openPopup = true } = {}) => {
+    if (destroyed || !map) return;
+    const marker = markers.get(stationId);
+    if (!marker) return;
+    if (!isFullscreen) wrap.scrollIntoView({ behavior: "smooth", block: "center" });
+    map.closePopup();
+    if (openPopup) {
+      map.once("moveend", () => {
+        if (!destroyed && map) marker.openPopup();
+      });
+    }
+    const targetLatLng = marker.getLatLng();
+    const zoom = Math.max(map.getZoom(), 16);
+    if (isFullscreen && !drawerCollapsed && map.getSize().x > 640) {
+      const pt = map.project(targetLatLng, zoom);
+      pt.x -= 185;
+      map.flyTo(map.unproject(pt, zoom), zoom, { duration: 0.55 });
+    } else {
+      map.flyTo(targetLatLng, zoom, { duration: 0.55 });
+    }
+  };
+
+  const renderDrawer = () => {
+    const counts = {
+      ALL: currentStations.length,
+      AVAILABLE: currentStations.filter((s) => matchesDrawerFilter(s, "AVAILABLE")).length,
+      PAUSED: currentStations.filter((s) => matchesDrawerFilter(s, "PAUSED")).length,
+      FAULT: currentStations.filter((s) => matchesDrawerFilter(s, "FAULT")).length,
+    };
+    drawerCount.textContent = String(counts.ALL);
+
+    drawerFilters.replaceChildren(
+      ...filterMeta.map(([key, label]) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `asm-fs-filter${drawerFilter === key ? " is-active" : ""}${key === "FAULT" && counts.FAULT > 0 ? " has-fault" : ""}`;
+        b.textContent = `${label} (${counts[key]})`;
+        b.addEventListener("click", () => {
+          drawerFilter = key;
+          renderDrawer();
+        });
+        return b;
+      }),
+    );
+
+    const q = drawerQuery.trim().toLowerCase();
+    const items = currentStations
+      .filter((s) => {
+        if (!matchesDrawerFilter(s, drawerFilter)) return false;
+        if (!q) return true;
+        const pillarHay = (s.pillars || [])
+          .map((p) => {
+            const portHay = (p.ports || [])
+              .map((pt) => `${pt.label || ""} ${pt.code || ""} ${pt.connectorType || ""}`)
+              .join(" ");
+            return `${p.label || ""} ${p.code || ""} ${p.faultLabel || ""} ${portHay}`;
+          })
+          .join(" ");
+        return `${s.name || ""} ${s.address || ""} ${s.faultLabel || ""} ${pillarHay}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => {
+        const rank = (s) => (isFaultStation(s) ? 0 : stationEff(s) !== "AVAILABLE" ? 1 : 2);
+        return rank(a) - rank(b) || (a.name || "").localeCompare(b.name || "");
+      });
+
+    if (!items.length) {
+      const empty = document.createElement("p");
+      empty.className = "asm-fs-empty";
+      empty.textContent = "Không có trạm, trụ hoặc cổng khớp bộ lọc.";
+      drawerList.replaceChildren(empty);
+      return;
+    }
+
+    drawerList.replaceChildren(
+      ...items.map((s) => {
+        const st = stationStateInfo(s, true);
+        const expanded = expandedStationId === s.stationId;
+        const card = document.createElement("article");
+        card.className = `state-card asm-fs-station ${st.cardTone}${expanded ? " is-expanded" : ""}`;
+
+        const headBtn = document.createElement("button");
+        headBtn.type = "button";
+        headBtn.className = "asm-fs-station-btn";
+        headBtn.setAttribute("aria-expanded", String(expanded));
+
+        const topRow = document.createElement("div");
+        topRow.className = "asm-fs-station-top";
+        const nameEl = document.createElement("strong");
+        nameEl.textContent = s.name || "Trạm sạc";
+        const pill = document.createElement("span");
+        pill.className = `status-pill ${st.pillTone}`;
+        pill.textContent = st.label;
+        topRow.append(nameEl, pill);
+
+        const subEl = document.createElement("div");
+        subEl.className = "asm-fs-station-sub";
+        const avail = st.pinClass === "pin-off" || st.pinClass === "pin-fault" ? 0 : (s.availablePorts ?? 0);
+        const total = s.totalPorts ?? 0;
+        const pTotal = s.pillarsSummary?.total ?? (s.pillars || []).length;
+        subEl.textContent = `${pTotal} trụ · ${avail}/${total} cổng trống`;
+
+        const addrEl = document.createElement("div");
+        addrEl.className = "asm-fs-station-addr";
+        addrEl.textContent = s.address || "";
+
+        headBtn.append(topRow, addrEl, subEl);
+        headBtn.addEventListener("click", () => {
+          expandedStationId = expanded ? null : s.stationId;
+          renderDrawer();
+          focusStation(s.stationId, { openPopup: true });
+        });
+
+        card.append(headBtn);
+
+        if (expanded) {
+          const detailBox = document.createElement("div");
+          detailBox.className = "asm-fs-detail";
+
+          if (s.faultReason) {
+            const banner = document.createElement("div");
+            banner.className = "map-popup-fault-banner";
+            banner.style.marginBottom = "8px";
+            const strong = document.createElement("strong");
+            strong.textContent = s.faultLabel || "Cảnh báo sự cố";
+            const span = document.createElement("span");
+            span.textContent = s.faultReason;
+            banner.append(strong, span);
+            detailBox.append(banner);
+          }
+
+          const pillars = Array.isArray(s.pillars) ? s.pillars : [];
+          if (!pillars.length) {
+            const noPl = document.createElement("p");
+            noPl.className = "asm-fs-empty";
+            noPl.textContent = "Chưa có dữ liệu trụ sạc.";
+            detailBox.append(noPl);
+          } else {
+            for (const pl of pillars) {
+              const pm = PILLAR_STATUS_META[pl.status] || { label: pl.status || "Sẵn sàng", tone: "is-ok" };
+              const plBox = document.createElement("div");
+              plBox.className = `asm-fs-pillar ${pm.tone}`;
+
+              const plHead = document.createElement("div");
+              plHead.className = "asm-fs-pillar-head";
+              const plName = document.createElement("strong");
+              plName.textContent = pl.label || pl.code || "Trụ sạc";
+              const plState = document.createElement("span");
+              plState.className = `asm-port-pill ${pm.tone}`;
+              plState.textContent = pl.faultLabel || pm.label;
+              plHead.append(plName, plState);
+              plBox.append(plHead);
+
+              const ports = Array.isArray(pl.ports) ? pl.ports : [];
+              if (ports.length) {
+                const portList = document.createElement("div");
+                portList.className = "asm-fs-ports";
+                for (const pt of ports) {
+                  const ptm = PORT_STATUS_META[pt.status] || { label: pt.status || "Trống", tone: "is-ok" };
+                  const row = document.createElement("div");
+                  row.className = "asm-fs-port-row";
+                  const left = document.createElement("div");
+                  left.className = "asm-fs-port-info";
+                  const pLabel = document.createElement("span");
+                  pLabel.className = "asm-fs-port-name";
+                  pLabel.textContent = pt.label || pt.code || "Cổng sạc";
+                  const pMeta = document.createElement("small");
+                  pMeta.textContent = [pt.connectorType, formatKw(pt.ratedPowerW)].filter(Boolean).join(" · ");
+                  left.append(pLabel, pMeta);
+                  const badge = document.createElement("span");
+                  badge.className = `asm-port-pill ${ptm.tone}`;
+                  badge.textContent = ptm.label;
+                  row.append(left, badge);
+                  portList.append(row);
+                }
+                plBox.append(portList);
+              } else {
+                const summaryRow = document.createElement("div");
+                summaryRow.className = "asm-fs-port-summary";
+                summaryRow.textContent = `${pl.availablePorts ?? 0}/${pl.portCount ?? 0} cổng trống`;
+                plBox.append(summaryRow);
+              }
+              detailBox.append(plBox);
+            }
+          }
+
+          if (stationSelectHandler && actionLabel !== null) {
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "button primary small asm-fs-action";
+            actBtn.textContent = `${actionLabel} →`;
+            actBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              stationSelectHandler(s.stationId);
+            });
+            detailBox.append(actBtn);
+          }
+
+          card.append(detailBox);
+        }
+
+        return card;
+      }),
+    );
+  };
+
+  drawerSearch.addEventListener("input", () => {
+    drawerQuery = drawerSearch.value;
+    renderDrawer();
+  });
+
+  if (typeof window.L !== "undefined") {
+    map = window.L.map(canvas, {
+      center: [13.7559, 109.2155],
+      zoom: 6,
+      scrollWheelZoom: true,
+      zoomControl: false,
+    });
+    installWheelHint(map);
+    window.L.control.zoom({ position: "bottomright" }).addTo(map);
+    applyTiles(mode);
+    markersLayer = window.L.layerGroup().addTo(map);
+  }
+
+  function renderMarkers(nextStations = [], { refit = false } = {}) {
+    currentStations = Array.isArray(nextStations) ? nextStations : [];
+    renderDrawer();
+    if (destroyed || !map || !markersLayer || !window.L) return;
+    markersLayer.clearLayers();
+    markers.clear();
+    const bounds = [];
+    for (const s of currentStations) {
+      if (!Number.isFinite(s.latitude) || !Number.isFinite(s.longitude)) continue;
+      const st = stationStateInfo(s, true);
+      const icon = window.L.divIcon({
+        className: "",
+        html: `<div class="ev-map-pin-3d ${st.pinClass}" title="${String(s.name || "").replace(/"/g, "&quot;")}"><img src="./assets/station-icon-3d.jpg" alt="" /><span class="ev-map-pin-dot"></span></div>`,
+        iconSize: [46, 54],
+        iconAnchor: [23, 54],
+        popupAnchor: [0, -50],
+      });
+      const marker = window.L.marker([s.latitude, s.longitude], { icon });
+      marker.bindPopup(
+        buildPopupNode(s, stationSelectHandler, { actionLabel, showFaults: true }),
+        popupOptions(),
+      );
+      marker.on("popupopen", () => {
+        const popup = marker.getPopup();
+        Object.assign(popup.options, popupOptions());
+        const cover = popup.getElement()?.querySelector("img");
+        if (cover && !cover.complete) {
+          cover.addEventListener("load", () => {
+            if (marker.isPopupOpen()) popup.update();
+          }, { once: true });
+        }
+        requestAnimationFrame(() => {
+          if (marker.isPopupOpen()) popup.update();
+        });
+      });
+      marker.addTo(markersLayer);
+      markers.set(s.stationId, marker);
+      bounds.push([s.latitude, s.longitude]);
+    }
+    if (refit || !fitDone) {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (destroyed || !map) return;
+        map.invalidateSize({ pan: false });
+        if (bounds.length === 1) {
+          map.setView(bounds[0], 15);
+          fitDone = true;
+        } else if (bounds.length > 1) {
+          map.fitBounds(bounds, { padding: [38, 38], maxZoom: 14 });
+          fitDone = true;
+        }
+      }, 120);
+    }
+  }
+
+  renderMarkers(stations, { refit: true });
+
+  return {
+    update(nextStations = [], opts = {}) {
+      renderMarkers(nextStations, { refit: Boolean(opts.refit) });
+    },
+    focus(stationId) {
+      expandedStationId = stationId;
+      renderDrawer();
+      focusStation(stationId, { openPopup: true });
+    },
+    invalidate() {
+      map?.invalidateSize({ pan: false });
+    },
+    destroy() {
+      destroyed = true;
+      clearTimeout(resizeTimer);
+      document.removeEventListener("keydown", onKeyDown);
+      if (isFullscreen) {
+        isFullscreen = false;
+        document.body.style.overflow = prevOverflow;
+      }
+      if (map) {
+        map.remove();
+        map = null;
+      }
+      markers.clear();
+    },
+  };
 }

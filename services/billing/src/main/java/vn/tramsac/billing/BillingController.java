@@ -63,6 +63,49 @@ class BillingController {
     return wallet.markRead(actor(req,true),null);
   }
 
+  @PostMapping("/api/v1/wallet/notifications/clear")
+  Map<String,Object> clearWalletNotifications(HttpServletRequest req,@RequestBody(required=false) Map<String,Object> body) {
+    boolean all=body!=null && Boolean.TRUE.equals(body.get("all"));
+    return wallet.clearNotifications(actor(req,true),all);
+  }
+
+  @PostMapping("/api/v1/wallet/notifications/{id}/delete")
+  Map<String,Object> deleteWalletNotification(HttpServletRequest req,@PathVariable String id) {
+    return wallet.deleteNotification(actor(req,true),id);
+  }
+
+  @GetMapping("/internal/v1/wallet/debt")
+  Map<String,Object> debt(HttpServletRequest req) {
+    return Map.of("blocked",!wallet.debts(actor(req,true)).isEmpty());
+  }
+
+  @PostMapping("/api/v1/wallet/security")
+  Map<String,Object> configure(HttpServletRequest req,@RequestBody Map<String,Object> body) {
+    return wallet.configure(actor(req,true),body);
+  }
+
+  @PostMapping("/api/v1/wallet/refunds")
+  Map<String,Object> refund(HttpServletRequest req,@RequestHeader("Idempotency-Key") String key,@RequestBody Map<String,Object> body) {
+    return wallet.refund(actor(req,true),key,body);
+  }
+
+  private String admin(HttpServletRequest req) {
+    String id=actor(req,false);
+    if(!"ADMIN".equals(req.getHeader("X-Role"))) throw new Api.Error(403,"ACCESS_DENIED","Chỉ quản trị viên.");
+    return id;
+  }
+
+  @GetMapping("/api/v1/admin/wallets")
+  Map<String,Object> wallets(HttpServletRequest req) {
+    admin(req);
+    return wallet.admin();
+  }
+
+  @PostMapping("/api/v1/admin/wallets/{action:status|reminders}")
+  Map<String,Object> moderate(HttpServletRequest req,@PathVariable String action,@RequestBody Map<String,Object> body) {
+    return wallet.moderate(admin(req),body,action.equals("reminders"));
+  }
+
   @GetMapping("/api/v1/wallet")
   Map<String,Object> wallet(HttpServletRequest req) {
     return wallet.view(actor(req,true));
@@ -74,9 +117,14 @@ class BillingController {
     return wallet.topup(actor(req,true),key,body);
   }
 
+  @PostMapping("/api/v1/wallet/pay-all")
+  Map<String,Object> payAll(HttpServletRequest req,@RequestBody Map<String,Object> body) {
+    return wallet.payAll(actor(req,true),String.valueOf(body.get("debtToken")),String.valueOf(body.get("pin")));
+  }
+
   @PostMapping("/api/v1/wallet/pay/{id}")
-  Map<String,Object> walletPayment(HttpServletRequest req,@PathVariable String id) {
-    return wallet.pay(actor(req,true),id);
+  Map<String,Object> walletPayment(HttpServletRequest req,@PathVariable String id,@RequestBody Map<String,Object> body) {
+    return wallet.pay(actor(req,true),id,String.valueOf(body.get("pin")));
   }
 
   @GetMapping("/health")
@@ -125,6 +173,22 @@ class BillingController {
     if (invoice == null) return Map.of("invoiceState", "PENDING_CREATION");
     if (!account.equals(invoice.get("customerId"))) throw Api.absent();
     return Map.of("invoiceState", "AVAILABLE", "invoice", invoice);
+  }
+
+  @PostMapping("/internal/v1/billing/booking-ratings")
+  Map<String,Object> bookingRatings(HttpServletRequest req, @RequestBody List<String> ids) {
+    return Map.of("items", service.bookingRatings(actor(req,true), ids));
+  }
+
+  @PostMapping("/api/v1/invoices/{id}/rating")
+  Map<String,Object> rate(@PathVariable String id, @RequestBody Map<String,Object> body, HttpServletRequest req) {
+    return service.rate(actor(req,true), id, body);
+  }
+
+  @GetMapping("/api/v1/operator/ratings")
+  Map<String,Object> ratings(HttpServletRequest req) {
+    var user = authorization.actor(req);
+    return Map.of("items", service.ratings("ADMIN".equals(user.role()) ? null : authorization.stations(user)));
   }
 
   @PostMapping("/api/v1/invoices/{id}/payment-attempts")

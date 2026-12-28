@@ -119,7 +119,7 @@ export const MaintenanceMethods = {
       ].sort(),
     };
   },
-  async preview(actor, key, body, correlation) {
+  async preview(actor, key, body, correlation, opts = {}) {
     fields(body, ["target", "expectedVersion", "change", "reason"]);
     fields(body.target, ["type", "id"]);
     text(body.reason);
@@ -130,6 +130,8 @@ export const MaintenanceMethods = {
         actor,
         body.target.type,
         body.target.id,
+        null,
+        opts,
       );
       return this.ops.receipt(
         c,
@@ -237,7 +239,7 @@ export const MaintenanceMethods = {
       }
     }
   },
-  async commit(actor, key, body, correlation) {
+  async commit(actor, key, body, correlation, opts = {}) {
     fields(body, [
       "previewId",
       "impactHash",
@@ -266,7 +268,7 @@ export const MaintenanceMethods = {
         ...new Set([...json(pv.impact).customerIds, ...first.customerIds]),
       ].sort();
       for (const id of guards) await this.ops.guard(c, id);
-      const t = await this.lockTarget(c, actor, pv.target_type, pv.target_id);
+      const t = await this.lockTarget(c, actor, pv.target_type, pv.target_id, null, opts);
       return this.ops.receipt(
         c,
         actor,
@@ -513,7 +515,7 @@ export const MaintenanceMethods = {
     }
     return { ...p, items };
   },
-  async restore(actor, id, key, body, correlation) {
+  async restore(actor, id, key, body, correlation, opts = {}) {
     fields(body, ["expectedVersion", "reason"]);
     text(body.reason);
     return transaction(this.pool, async (c) => {
@@ -521,7 +523,7 @@ export const MaintenanceMethods = {
         id,
       ]);
       if (!j) fail(404, "NOT_FOUND");
-      const t = await this.lockTarget(c, actor, j.target_type, j.target_id);
+      const t = await this.lockTarget(c, actor, j.target_type, j.target_id, null, opts);
       const job = await one(
         c,
         "SELECT * FROM maintenance_job WHERE job_id=? FOR UPDATE",

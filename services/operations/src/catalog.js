@@ -140,7 +140,7 @@ export const CatalogMethods = {
       );
     });
   },
-  async createChild(actor, type, parentId, key, body, correlation) {
+  async createChild(actor, type, parentId, key, body, correlation, opts = {}) {
     const port = type === "PORT";
     fields(
       body,
@@ -166,6 +166,8 @@ export const CatalogMethods = {
         actor,
         port ? "PILLAR" : "STATION",
         parentId,
+        null,
+        opts,
       );
       return this.ops.receipt(
         c,
@@ -239,7 +241,7 @@ export const CatalogMethods = {
       fail(400, "VALIDATION_ERROR");
     identifier(body.deviceId);
   },
-  async updateCatalog(actor, type, id, key, body, correlation) {
+  async updateCatalog(actor, type, id, key, body, correlation, opts = {}) {
     fields(
       body,
       type === "STATION"
@@ -261,7 +263,7 @@ export const CatalogMethods = {
     if (type === "STATION") metadata(body);
     else text(body.label);
     return transaction(this.pool, async (c) => {
-      const t = await this.lockTarget(c, actor, type, id);
+      const t = await this.lockTarget(c, actor, type, id, null, opts);
       return this.ops.receipt(
         c,
         actor,
@@ -415,11 +417,11 @@ export const CatalogMethods = {
       );
     }
   },
-  async activate(actor, type, id, key, body, correlation) {
+  async activate(actor, type, id, key, body, correlation, opts = {}) {
     fields(body, ["expectedVersion", "reason"]);
     text(body.reason);
     return transaction(this.pool, async (c) => {
-      const t = await this.lockTarget(c, actor, type, id);
+      const t = await this.lockTarget(c, actor, type, id, null, opts);
       return this.ops.receipt(
         c,
         actor,

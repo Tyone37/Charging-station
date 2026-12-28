@@ -51,6 +51,29 @@ db/bootstrap.sql          Ba lược đồ và tài khoản MySQL
 
 Backend dùng Node.js 24 và Java 21. MySQL 8.4 chạy trên một máy chủ với tài khoản riêng cho `identity`, `operations`, `billing`. Các dịch vụ khởi tạo bảng của mình khi chạy. Các cổng nội bộ nằm trong mạng Compose. Gateway tìm dịch vụ qua Registry và chuyển danh tính đã xác thực đến nơi sở hữu dữ liệu.
 
+### Cân tải Gateway và công suất mô phỏng
+
+Trong **Thống kê → Round Robin**, quản trị viên và tài khoản demo `manager-1` có thể dừng hoặc khởi động thật hai container Identity. Đặt `DEMO_MANAGER_ID=` trong `.env` rồi tạo lại Gateway để chỉ quản trị viên được dùng công tắc. Thay đổi ảnh hưởng tới mọi người dùng. Chờ cả hai báo **Đang chạy** trước khi đổi chiều thử. Nút gửi 10 yêu cầu kiểm tra riêng lượt thử, trong khi biểu đồ vẫn giữ 60 giây lịch sử.
+
+Dịch vụ `identity-control` dùng Docker socket có quyền cao trên máy chủ. Chỉ triển khai cấu hình này trong môi trường demo tin cậy. Dịch vụ tắt mạng, không công bố cổng, nhận lệnh qua Unix socket nội bộ và chỉ chấp nhận hai container Identity thuộc đúng dự án Compose. Gateway không gắn Docker socket. Nếu cả hai container bị dừng từ bên ngoài, khôi phục bằng `docker compose start identity identity-replica`.
+
+Gateway luân phiên các URL khác nhau theo từng dịch vụ trong Registry. Danh sách được lưu tối đa 5 giây. Compose chạy `identity` và `identity-replica` dùng chung cơ sở dữ liệu và phiên đăng nhập. Operations và Billing mỗi dịch vụ có một bản chạy. Khi gặp lỗi kết nối hoặc HTTP 502/503/504, Gateway có thể thử lại GET một lần ở địa chỉ khác. Gateway không tự gửi lại POST.
+
+Operations chốt phương án phân bổ cho từng khoảng 3 giây trong MySQL. Hai nguồn A/B đọc cùng phương án qua phản hồi device-bindings đã ký, cập nhật mỗi giây. Công suất được chia đều giữa các trụ có phiên, rồi chia giữa các cổng trong trụ, ưu tiên đáp ứng nhu cầu nhỏ và chia lại phần dư. Nhu cầu mỗi xe tối đa 3,6 kW và không vượt định mức cổng. Mỗi nguồn chỉ cộng điện năng trong khoảng phân bổ hợp lệ. Khi mất kết nối và hết hạn phân bổ, công suất mô phỏng về 0. Phiên mới hoặc thay đổi tải có thể cần tới 6 giây để có hiệu lực, cộng thời gian cập nhật số đo.
+
+Trong **Thống kê**, chọn **Làm mới thống kê** để xem giới hạn, phần phân bổ A/B và phần dành cho ESP. Các số này là công suất kế hoạch tại thời điểm cập nhật. Chỉ số hiệu suất theo thời gian được tính riêng.
+
+Mặc định mỗi trạm có 6.000 W cho A/B cộng phần dành riêng cho các cổng ESP (ít nhất 7.000 W mỗi cổng, kể cả khi rảnh). ESP32 chỉ mô phỏng bằng LED ở công suất cố định. Hệ thống không điều khiển điện lưới hay bộ sạc thật.
+
+Ví dụ cấu hình trong `.env` để đặt ngân sách A/B mặc định và ghi đè **tổng** công suất từng trạm bằng watt
+
+```dotenv
+STATION_POWER_W=6000
+STATION_LIMITS_W='{"station-1":13000,"station-3":5000}'
+```
+
+Đặt giới hạn tổng cao hơn phần dành riêng cho ESP để còn công suất cấp cho A/B. Sau khi đổi cấu hình, chạy `docker compose up -d --no-deps operations` khi trạm không có phiên và chờ các khoảng phân bổ đã chốt hết hạn.
+
 Các mật khẩu và khóa trong `.env.example` dùng cho demo cục bộ. `.env` được Git bỏ qua. Chỉ Gateway tại `127.0.0.1:3000` và MySQL tại `127.0.0.1:3307` được công bố ra máy chủ.
 
 ## Kiểm thử

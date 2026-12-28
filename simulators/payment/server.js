@@ -55,6 +55,10 @@ const orders=new Payments(env.STRIPE_STORE || "/data/stripe.sqlite",client,env.S
         if(path==="/health")return send(200,{ready,provider:"stripe"});
         const given=Buffer.from(req.headers["x-internal-key"]||""),key=Buffer.from(env.INTERNAL_KEY);
         if(given.length!==key.length || !timingSafeEqual(given,key))fail(403,"FORBIDDEN");
+        const verify=path.match(/^\/internal\/v1\/verify-wallet\/([\w-]+)$/);
+        if(verify && req.method==="GET")return send(200,await orders.verifyWallet(verify[1]));
+        const refund=path.match(/^\/internal\/v1\/refunds\/(refund-[\w-]+)$/);
+        if(refund && req.method==="PUT")return send(200,await orders.refund(refund[1],await json(req)));
         const info=path.match(/^\/internal\/v1\/checkout\/([\w-]+)$/);
         if(info && req.method==="GET")return send(200,orders.checkout(info[1]));
         // Existing signed Billing worker contract, also used for manual reconciliation.

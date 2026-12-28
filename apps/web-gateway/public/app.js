@@ -5,18 +5,21 @@ import {
 } from "./location.js";
 "use strict";
 import { installBookingPicker } from "./booking-picker.js";
-import { createApiClient, withBusyButton } from "./client.js";
+import { createApiClient, withBusyButton } from "./client.js?v=wallet3";
+import {walletUI,walletAdmin} from "./wallet.js?v=10";
 import { sessionControls } from "./session-controls.js";
 import { ui as managementUI } from "./p2/common.js";
 import { accounts } from "./p2/accounts.js";
-import { rfidCards } from "./p2/rfid.js";
-import { stations as configureStations } from "./p2/stations.js";
-import { maintenance } from "./p2/maintenance.js";
+import { rfidCards } from "./p2/rfid.js?v=3";
+import { stations as configureStations } from "./p2/stations.js?v=map8";
+import { stationStatusMap } from "./p2/station-map.js?v=10";
+import { maintenance } from "./p2/maintenance.js?v=3";
 import { collections } from "./p2/collections.js";
 import { audit } from "./p2/audit.js";
 import { reconcileAttempt } from "./p2/reconciliation.js";
-import { analytics } from "./p2/analytics.js";
-import { renderStationsMap, focusStationOnMap, stationPhotoUrl, directionsUrl, formatDistance, showNearestRoute, clearDrivingRoute } from "./map-view.js";
+import { analytics } from "./p2/analytics.js?v=10";
+import { ratings, ratingForm, ratingSummary } from "./p2/ratings.js?v=4";
+import { renderStationsMap, focusStationOnMap, stationPhotoUrl, directionsUrl, formatDistance, showNearestRoute, clearDrivingRoute } from "./map-view.js?v=status6";
 import { renderPagination } from "./pagination.js";
 const $ = (selector) => document.querySelector(selector);
 const state = {
@@ -68,10 +71,19 @@ async function refreshNavBadges() {
         ["CONFIRMED", "IN_USE"].includes(b.status),
       ).length;
       setTabBadge("bookings", activeBookings);
+      const wallet=await api("/wallet").catch(()=>null);
+      if(wallet && state.user===user)setTabBadge("wallet",wallet.debts.length);
     }
   } catch {}
 }
 const managementScreens = {
+  wallets:["Quản lý ví","Đối soát số dư, công nợ và giao dịch.",walletAdmin],
+  ratings:["Đánh giá","Chất lượng dịch vụ và góp ý sau mỗi lần thanh toán.",ratings],
+  stationMap: [
+    "Bản đồ trạm",
+    "Theo dõi vị trí và trạng thái trụ sạc toàn hệ thống, cảnh báo sự cố cháy hoặc ngắn mạch.",
+    stationStatusMap,
+  ],
   configuration: [
     "Cấu hình trạm",
     "Khai báo trạm, trụ, cổng và giờ phục vụ.",
@@ -134,11 +146,14 @@ const names = {
   OUT_OF_SERVICE: "Tạm ngừng",
 };
 const messages = {
+  CUSTOMER_SLOT_CONFLICT:
+    "Bạn đã có lượt đặt trong khung giờ này. Vui lòng chọn khung giờ khác.",
   SLOT_CONFLICT:
     "Khung giờ này vừa có người đặt. Hãy chọn cổng hoặc khung giờ khác.",
   ACTIVE_SESSION:
     "Bạn còn một phiên sạc chưa kết thúc. Hãy theo dõi phiên đó trước khi đặt tiếp.",
   PRICE_CHANGED: "Giá sạc vừa thay đổi. Vui lòng xem và xác nhận lại giá mới.",
+  CODE_EXISTS: "Mã đã được sử dụng. Hãy chọn mã khác. Nếu đang thêm cổng, kiểm tra cả mã thiết bị trong nguồn đã chọn.",
   BOOKING_NOT_CANCELLABLE:
     "Lượt đặt đã được sử dụng hoặc đang chờ bắt đầu nên không thể hủy.",
   BOOKING_NOT_STARTABLE: "Lượt đặt chưa đủ điều kiện bắt đầu.",
@@ -302,18 +317,62 @@ function loading(target, text = "Đang tải dữ liệu…") {
   target.replaceChildren(h("div", { class: "skeleton", role: "status" }, text));
 }
 let successDialog;
-function showSuccess(title, message) {
+function showSuccess(title, message, invoiceId) {
   successDialog?.close();
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const dialog = h("dialog", {class:"result-popup","aria-labelledby":"result-title","aria-describedby":"result-message"},
     h("img",{src:still?"assets/success-check.png":"assets/success-check.gif",width:104,height:104,alt:""}),
     h("h2",{id:"result-title"},title),
     h("p",{id:"result-message"},message),
-    h("button",{type:"button",class:"button secondary",onclick:()=>dialog.close()},"Đóng"));
+    h("button",{type:"button",class:"button secondary",onclick:dismiss},"Đóng"));
+  let timer, closing = false;
+  function dismiss() {
+    if (closing || !dialog.open) return;
+    closing = true;
+    clearTimeout(timer);
+    if (still) return dialog.close();
+    dialog.classList.add("result-leaving");
+    dialog.animate([{opacity:1,transform:"none"},{opacity:0,transform:"translateY(10px) scale(.97)"}],
+      {duration:180,easing:"ease-in",fill:"forwards"}).finished.then(()=>dialog.close(),()=>dialog.close());
+  }
+  function countdown() {
+    if (!dialog.open || closing) return;
+    dialog.classList.add("result-complete");
+    const duration = 5000;
+    const seconds = h("span",{role:"timer"});
+    const fill = h("span");
+    dialog.lastElementChild.before(h("div",{class:"result-countdown"},seconds,
+      h("div",{class:"result-track","aria-hidden":"true"},fill)));
+    if (!still) fill.animate([{transform:"scaleX(1)"},{transform:"scaleX(0)"}],
+      {duration,fill:"forwards"});
+    const deadline = performance.now()+duration;
+    function tick() {
+      const left = deadline-performance.now();
+      if (left <= 0) return dismiss();
+      seconds.textContent = `Tự đóng sau ${Math.ceil(left/1000)} giây`;
+      timer = setTimeout(tick, left % 1000 || 1000);
+    }
+    tick();
+  }
+  dialog.addEventListener("cancel",event=>{event.preventDefault();dismiss();});
   successDialog = dialog;
+  if (invoiceId) {
+    dialog.classList.add("rating-popup");
+    dialog.lastElementChild.replaceWith(ratingForm({h, api, dialog, invoiceId, errorMessage, dismiss, countdown,
+      onSaved(score, ratedId) {
+        for (const b of state.bookingItems || []) {
+          if (b.rating?.invoiceId === ratedId) b.rating.score = score;
+        }
+        for (const el of document.querySelectorAll("[data-rate-invoice]")) {
+          if (el.dataset.rateInvoice === ratedId) el.replaceWith(ratingSummary(h,score,!!el.closest(".booking-card-right")));
+        }
+        if (state.tab === "bookings") void loadBookings(false,true);
+      },
+    }));
+  }
   document.body.append(dialog);
   dialog.showModal();
-  const timer = setTimeout(()=>dialog.close(), 3500);
+  if (!invoiceId) countdown();
   dialog.addEventListener("close",()=>{
     clearTimeout(timer);
     dialog.remove();
@@ -335,7 +394,7 @@ async function checkStripeResult(params, user) {
     if (item?.status === "SUCCEEDED") {
       if (wallet && state.tab==="wallet") void loadWallet();
       showSuccess(wallet?"Nạp tiền thành công":"Thanh toán thành công",
-        wallet ? "Đã cộng "+money(item.amount)+" vào ví của bạn." : "Phiếu sạc đã được thanh toán qua Stripe.");
+        wallet ? "Đã cộng "+money(item.amount)+" vào ví của bạn." : "Phiếu sạc đã được thanh toán qua Stripe.", wallet ? null : invoice);
       return;
     }
     if (item?.status === "FAILED") return;
@@ -375,6 +434,8 @@ function showError(error, target) {
           : null,
       ),
     );
+    if(error.code==="PAYMENT_REQUIRED" && !target.closest("#confirm-dialog"))
+      target.append(button("Xem hóa đơn",async()=>{closeDialog();await switchTab("wallet")}));
   } else
     notify(
       `${errorMessage(error)}${error.correlationId ? ` Mã tra cứu: ${error.correlationId}` : ""}`,
@@ -393,9 +454,15 @@ const api = createApiClient({
 });
 let allowedTabs = new Set();
 function signOutView() {
+  const wasSignedIn = Boolean(state.user) || !$("#app-view").hidden;
   successDialog?.close();
+  walletReturnTo=null;
+  document.querySelectorAll(".fund-dialog").forEach(d=>d.close());
   clearTimeout(walletTimer);
   $("#wallet-panel").replaceChildren();
+  for (const key of Object.keys(managementScreens)) {
+    $(`#${key}-body`)?.replaceChildren();
+  }
   allowedTabs.clear();
   state.user = null;
   clearDrivingRoute();
@@ -417,9 +484,11 @@ function signOutView() {
   $("#notif-wrap").hidden = true;
   $("#notif-drawer").hidden = true;
   $(".tabs").hidden = true;
-  $("#login-form").elements.password.value = "";
-  setAuthMode(false);
-  $("#login-form").elements.identifier.focus();
+  if (wasSignedIn) {
+    $("#login-form").elements.password.value = "";
+    setAuthMode(false);
+    $("#login-form").elements.identifier.focus();
+  }
 }
 async function signInView(user) {
   state.user = user;
@@ -437,12 +506,14 @@ async function signInView(user) {
   );
   allowedTabs = new Set(
     admin
-      ? ["accounts", "rfid", "analytics", ...(user.flags?.auditRead ? ["audit"] : [])]
+      ? ["accounts", "stationMap", "wallets", "rfid", "analytics", "ratings", ...(user.flags?.auditRead ? ["audit"] : [])]
       : manager
         ? [
             "operator",
             "sales",
+            "stationMap",
             "analytics",
+            "ratings",
             "configuration",
             "maintenance",
             "collections",
@@ -472,11 +543,11 @@ async function signInView(user) {
   void refreshNavBadges();
 }
 const destinations = {
-  wallet: "Ví",
+  wallet: "Ví", wallets:"Quản lý ví",
   explore: "Tìm trạm", bookings: "Lượt đặt", operator: "Giá", sales: "Tra cứu",
   configuration: "Trạm", maintenance: "Bảo trì & Sự cố",
   collections: "Tổng thu", accounts: "Tài khoản", rfid: "Thẻ RFID", audit: "Nhật ký",
-  analytics: "Thống kê",
+  analytics: "Thống kê", ratings: "Đánh giá", stationMap: "Bản đồ",
 };
 
 function featureArt(name, type) {
@@ -516,7 +587,8 @@ function setupDock() {
   new MutationObserver(place).observe(nav, { subtree: true, attributes: true, attributeFilter: ["class", "hidden"] });
 }
 
-let walletTimer, walletVersion = 0;
+let walletTimer, walletVersion = 0, walletReturnTo=null;
+const funds=walletUI({h,button,api,time,money,notify,showError,loadWallet,viewSession,showSuccess});
 async function loadWallet() {
   const panel = $("#wallet-panel"), user = state.user, version = ++walletVersion;
   clearTimeout(walletTimer);
@@ -531,10 +603,27 @@ async function loadWallet() {
     return;
   }
   if (!active()) return;
-  const pending = data.items.filter(item => item.status === "PENDING");
-  async function deposit(amount) {
+  setTabBadge("wallet",data.debts.length);
+  const pending = data.items.filter(item => ["PENDING","PROCESSING"].includes(item.status));
+  if(walletReturnTo?.id) {
+    const entry=data.items.find(x=>x.id===walletReturnTo.id);
+    if(entry?.status==="SUCCEEDED") {
+      const {session,batch}=walletReturnTo;
+      walletReturnTo=null;
+      if(batch) {
+        funds.payAll(data);
+      } else {
+        funds.render(panel,data,deposit);
+        await viewSession(session);
+        return;
+      }
+    }
+    if(entry?.status==="FAILED")walletReturnTo=null;
+  }
+  async function deposit(amount,options={}) {
     const ok = await confirmAction({title:"Nạp " + money(amount) + " vào ví?",
-      message:"Stripe Test sẽ mở trong tab mới. Chỉ sử dụng thẻ thử nghiệm.",
+      message:(options.batch?"Còn thiếu "+money(options.missing)+". Sau khi nạp, bạn cần xác nhận bằng PIN để thanh toán. Tiền dư được giữ trong ví. ":"")+
+        "Stripe Test sẽ mở trong tab mới. Chỉ sử dụng thẻ thử nghiệm.",
       confirmLabel:"Tiếp tục",cancelLabel:"Hủy"});
     if (!ok || state.user !== user || state.tab !== "wallet") return;
     // Open during the confirmation click, before awaiting the Stripe URL.
@@ -549,6 +638,10 @@ async function loadWallet() {
     let redirected = false;
     try {
       const {id} = await api("/wallet/topups",{method:"POST",body:{amount}});
+      if(state.user===user) {
+        if(options.batch)walletReturnTo={batch:true,id};
+        else if(walletReturnTo && !walletReturnTo.id)walletReturnTo.id=id;
+      }
       for (let i = 0; i < 12 && !tab.closed && state.user === user; i++) {
         const wallet = await api("/wallet");
         const item = wallet.items.find(entry => entry.id === id);
@@ -567,28 +660,10 @@ async function loadWallet() {
       if (state.user === user && state.tab === "wallet") void loadWallet();
     }
   }
-  panel.replaceChildren(
-    h("div",{class:"page-heading"},h("h1",{},"Ví của tôi"),button("Làm mới",()=>loadWallet())),
-    h("div",{class:"wallet-grid"},
-      h("div",{class:"wallet-balance"},h("span",{},"Số dư khả dụng"),
-        h("strong",{},money(data.balance)),h("span",{},"Dùng để thanh toán phiên sạc"),
-        h("img",{src:"assets/payment-3d.png",alt:""})),
-      h("section",{class:"wallet-box"},h("h2",{},"Nạp tiền"),
-        h("p",{class:"hint"},"Chọn số tiền để nạp qua Stripe Test. Không dùng tiền thật."),
-        h("div",{class:"wallet-options"},[20000,50000,100000,200000].map(amount =>
-          button(money(amount),()=>deposit(amount),"secondary",{disabled:!data.ready}))),
-        !data.ready && inlineNotice("Stripe Test chưa sẵn sàng. Bạn vẫn có thể dùng số dư hiện tại.",true))),
-    h("section",{class:"wallet-box"},h("h2",{},"Giao dịch gần đây"),
-      !data.items.length && h("p",{class:"hint"},"Chưa có giao dịch. Các lần nạp tiền và thanh toán sẽ xuất hiện tại đây."),
-      data.items.map(item => h("div",{class:"wallet-row"},
-        h("div",{},h("strong",{},item.amount>0?"Nạp tiền qua Stripe":"Thanh toán phiên sạc"),
-          h("div",{class:"hint"},time(new Date(item.createdAt).toISOString())," · ",
-            ({PENDING:"Chờ thanh toán",FAILED:"Không thành công",SUCCEEDED:"Thành công"})[item.status]),
-          item.invoiceId && h("small",{},"Phiếu " + item.invoiceId)),
-        h("strong",{class:item.amount>0 && item.status==="SUCCEEDED"?"wallet-credit":""},
-          item.status==="SUCCEEDED"?(item.amount>0?"+":"−"):"",money(Math.abs(item.amount))),
-        item.url && h("a",{class:"button secondary",href:item.url,target:"_blank",rel:"noopener noreferrer"},"Tiếp tục nạp")))));
-  if (pending.length && data.ready)
+  const quick=walletReturnTo?.prefill;
+  if(walletReturnTo && data.state==="ACTIVE") walletReturnTo.prefill=0;
+  funds.render(panel,data,deposit,quick);
+  if ((pending.length && data.ready) || data.state==="LOCKED")
     walletTimer = setTimeout(() => {
       if (active()) void loadWallet();
     }, 8000);
@@ -596,12 +671,17 @@ async function loadWallet() {
 
 async function switchTab(name) {
   if (!allowedTabs.has(name)) return;
+  const previousTab = state.tab;
+  if (previousTab && previousTab !== name && managementScreens[previousTab]) {
+    $(`#${previousTab}-body`)?.replaceChildren();
+  }
   if (state.tab !== name) window.scrollTo({ top: 0, behavior: "instant" });
   if(state.tab==="explore" && name!=="explore"){
     stationRequest++;
     clearDrivingRoute();
   }
   state.tab = name;
+  if(name==="wallet")document.querySelectorAll(".notif-toast[data-wallet-debt]").forEach(el=>el.remove());
   $("#notice").hidden = true;
   document.querySelectorAll("[data-tab]").forEach((el) => {
     el.classList.toggle("active", el.dataset.tab === name);
@@ -674,11 +754,13 @@ function installManagement() {
         icon(
           name === "accounts"
             ? "user"
-            : name === "rfid"
-              ? "plug"
-              : name === "collections"
-                ? "receipt"
-                : "station",
+            : name === "stationMap"
+              ? "pin"
+              : name === "rfid"
+                ? "plug"
+                : name === "collections"
+                  ? "receipt"
+                  : "station",
         ),
         title,
       ),
@@ -745,13 +827,15 @@ function confirmAction({
   confirmLabel = "Xác nhận",
   cancelLabel = "Quay lại",
   tone = "primary",
+  onConfirm,
 } = {}) {
   const dlg = $("#confirm-dialog");
-  if (!dlg) return Promise.resolve(true);
+  if (!dlg || dlg.open) return Promise.resolve(false);
   return new Promise((resolve) => {
     let settled = false;
+    let pending = false;
     const finish = (value) => {
-      if (settled) return;
+      if (settled || pending) return;
       settled = true;
       dlg.removeEventListener("cancel", onCancel);
       dlg.removeEventListener("click", onBackdrop);
@@ -760,7 +844,32 @@ function confirmAction({
       if (dlg.open) dlg.close();
       resolve(value);
     };
-    const onOk = () => finish(true);
+    const onOk = async () => {
+      if (pending || settled) return;
+      if (!onConfirm) return finish(true);
+      pending = true;
+      okBtn.disabled = cancelBtn.disabled = true;
+      okBtn.textContent = "Đang gửi…";
+      errorBox.replaceChildren();
+      let result;
+      try {
+        result = await onConfirm();
+      } catch (error) {
+        showError(error, errorBox);
+        if(error.code==="PAYMENT_REQUIRED")errorBox.append(button("Xem hóa đơn",async()=>{
+          finish(false);
+          closeDialog();
+          await switchTab("wallet");
+        }));
+        errorBox.scrollIntoView({ block: "nearest" });
+        return;
+      } finally {
+        pending = false;
+        okBtn.disabled = cancelBtn.disabled = false;
+        okBtn.textContent = confirmLabel;
+      }
+      finish(result);
+    };
     const onCancelBtn = () => finish(false);
     const onCancel = (e) => {
       e.preventDefault();
@@ -774,6 +883,7 @@ function confirmAction({
     const titleEl = $("#confirm-title");
     const msgEl = $("#confirm-message");
     const detailsWrap = $("#confirm-details");
+    const errorBox = h("div");
     const cancelBtn = $("#confirm-cancel");
     const okBtn = $("#confirm-ok");
 
@@ -784,6 +894,7 @@ function confirmAction({
     msgEl.hidden = !message;
     detailsWrap.replaceChildren(
       ...(entries.length ? [details(entries)] : []),
+      errorBox,
     );
     cancelBtn.textContent = cancelLabel;
     okBtn.textContent = confirmLabel;
@@ -941,6 +1052,7 @@ async function searchStations(more = false) {
       params.set("endAt", times.endAt);
     }
     if (more && state.stationCursor) params.set("cursor", state.stationCursor);
+    params.set("includeUnavailable", "1");
     state.search = { times };
     const result = await api(`/stations?${params}`);
     if (request !== stationRequest) return;
@@ -972,6 +1084,34 @@ async function searchStations(more = false) {
     };
     const renderStationCard = (station) => {
       const hasDemo = Boolean(station.hasHardwareDemo);
+      const pillSummary = station.pillarsSummary;
+      let statusClass = "is-ok";
+      let statusText = "";
+      if (
+        station.serviceStatus === "FIRE" ||
+        station.serviceStatus === "SHORT_CIRCUIT" ||
+        station.serviceStatus === "OUT_OF_SERVICE" ||
+        station.faultKind === "FIRE" ||
+        station.faultKind === "SHORT_CIRCUIT"
+      ) {
+        statusClass = "is-off";
+        statusText = "Tạm ngừng phục vụ";
+      } else if (station.serviceStatus === "MAINTENANCE") {
+        statusClass = "is-off";
+        statusText = "Đang bảo trì";
+      } else if (station.availablePorts === 0 && station.totalPorts > 0) {
+        statusClass = "is-warn";
+        statusText = "Đang kín cổng";
+      } else {
+        statusText = station.totalPorts
+          ? `${station.availablePorts}/${station.totalPorts} cổng khả dụng`
+          : `${station.availablePorts} cổng khả dụng`;
+        if (pillSummary?.maintenance > 0) {
+          statusText += ` · ${pillSummary.maintenance} trụ bảo trì`;
+        } else if ((pillSummary?.outOfService || 0) + (pillSummary?.fault || 0) > 0) {
+          statusText += ` · ${(pillSummary?.outOfService || 0) + (pillSummary?.fault || 0)} trụ tạm ngừng`;
+        }
+      }
       return h(
         "article",
         { class: `station-card has-station-photo${hasDemo ? " is-hardware-demo-station" : ""}` },
@@ -1025,9 +1165,9 @@ async function searchStations(more = false) {
                 h("h3", {}, station.name),
                 h(
                   "span",
-                  { class: "station-live-pill" },
+                  { class: `station-live-pill ${statusClass}` },
                   h("span", { class: "station-live-dot", "aria-hidden": "true" }),
-                  station.availablePorts ? station.availablePorts + " cổng khả dụng" : "Chưa có cổng khả dụng",
+                  statusText,
                 ),
               ),
             ),
@@ -1345,7 +1485,8 @@ async function viewStation(id) {
                     const durMin = Math.round(
                       (Date.parse(currentTimes.endAt) - Date.parse(currentTimes.startAt)) / 60000,
                     );
-                    const ok = await confirmAction({
+                    const booking = { portId: port.portId, ...currentTimes };
+                    const receipt = await confirmAction({
                       title: "Xác nhận đặt trước cổng sạc",
                       message: "Kiểm tra lại thông tin khung giờ trước khi giữ chỗ.",
                       entries: [
@@ -1358,12 +1499,9 @@ async function viewStation(id) {
                       ],
                       confirmLabel: "Xác nhận đặt trước",
                       cancelLabel: "Quay lại",
+                      onConfirm: () => api("/bookings", { method: "POST", body: booking }),
                     });
-                    if (!ok) return;
-                    const receipt = await api("/bookings", {
-                      method: "POST",
-                      body: { portId: port.portId, ...currentTimes },
-                    });
+                    if (!receipt) return;
                     closeDialog();
                     showSuccess("Đặt chỗ thành công", `Mã lượt đặt ${receipt.bookingCode}. Hãy đến đúng khung giờ đã đặt.`);
                     await switchTab("bookings");
@@ -1740,6 +1878,10 @@ function bookingCard(booking, operator = false) {
       h(
         "div",
         { class: "booking-card-right" },
+        !operator && isDone && booking.rating && (booking.rating.score
+          ? ratingSummary(h,booking.rating.score,true)
+          : button("Chưa đánh giá",()=>showSuccess("Đánh giá dịch vụ",booking.stationLabel || code,booking.rating.invoiceId),
+            "secondary small rv-pending",{"data-rate-invoice":booking.rating.invoiceId,title:"Đánh giá dịch vụ"})),
         badge(booking.status),
         h(
           "div",
@@ -1792,7 +1934,7 @@ async function loadBookings(more = false, silent = false) {
     const items = data.items || [];
     if (silent) {
       const digest = JSON.stringify(
-        items.map((b) => [b.bookingId, b.status, b.sessionId, b.endAt, b.cancellationReason]),
+        items.map((b) => [b.bookingId, b.status, b.sessionId, b.endAt, b.cancellationReason,b.rating]),
       );
       if (digest === lastBookingsDigest) return;
       lastBookingsDigest = digest;
@@ -1802,7 +1944,7 @@ async function loadBookings(more = false, silent = false) {
       target.replaceChildren();
       state.bookingItems = items;
       lastBookingsDigest = JSON.stringify(
-        items.map((b) => [b.bookingId, b.status, b.sessionId, b.endAt, b.cancellationReason]),
+        items.map((b) => [b.bookingId, b.status, b.sessionId, b.endAt, b.cancellationReason,b.rating]),
       );
     } else {
       state.bookingItems = [...(state.bookingItems || []), ...items];
@@ -2506,22 +2648,33 @@ async function renderInvoice(target, view, canPay = false, suppliedAttempts, est
   if (canPay && invoice.status === "UNPAID" && !invoice.needsReview && !inProgress && !attemptError) {
     const wallet = await api("/wallet").catch(() => null);
     if (wallet) {
-      const enough = wallet.balance >= Number(invoice.totalVnd);
-      card.append(h("div", {class:"inv-pay-block"},
-        h("strong", {}, "Số dư ví · " + money(wallet.balance)),
-        enough ? button("Thanh toán bằng ví", async () => {
-          const ok = await confirmAction({title:"Thanh toán bằng ví",
-            message:"Trừ " + money(invoice.totalVnd) + " từ số dư ví cho phiếu này?",
-            confirmLabel:"Thanh toán", cancelLabel:"Hủy"});
-          if (!ok) return;
-          const result = await api("/wallet/pay/"+encodeURIComponent(invoice.invoiceId), {method:"POST"});
-          if (result.status === "PAID")
-            showSuccess("Thanh toán thành công", "Đã thanh toán "+money(invoice.totalVnd)+" bằng ví.");
-          if (state.sessionId === currentSession && $("#detail-dialog").open) await refreshSession();
-        }, "primary") : button("Nạp tiền vào ví", async () => {
-          closeDialog();
-          await switchTab("wallet");
-        }, "primary")));
+      const amount=Number(invoice.totalVnd),missing=amount-wallet.balance;
+      const quick=Math.max(20000,Math.ceil(missing/1000)*1000);
+      const goWallet=(prefill=0)=>{
+        walletReturnTo={session:currentSession,prefill};
+        closeDialog();
+        return switchTab("wallet");
+      };
+      const block=h("div",{class:"inv-pay-block"});
+      if(wallet.state!=="ACTIVE") {
+        block.append(button(wallet.state==="NOT_ACTIVATED"?"Kích hoạt ví":wallet.state==="CLOSED"?"Kích hoạt lại ví":"Kiểm tra trạng thái ví",()=>goWallet()));
+      } else {
+        block.append(h("strong",{},"Số dư ví · "+money(wallet.balance)));
+        if(missing>0) {
+          block.append(inlineNotice("Số dư không đủ. Còn thiếu "+money(missing)+". Nạp tối thiểu 20.000 ₫. Phần dư được giữ trong ví.",true),
+            quick<=5000000?button("Nạp nhanh "+money(quick),()=>goWallet(quick),"primary"):h("small",{},"Nạp tối đa 5 triệu mỗi lần."),
+            button("Nạp số tiền khác",()=>goWallet()));
+        } else block.append(button("Thanh toán bằng ví",()=>funds.authorize("pay",amount,
+          "Hóa đơn "+invoice.invoiceId+" · Số dư sau thanh toán "+money(wallet.balance-amount),
+          pin=>api("/wallet/pay/"+encodeURIComponent(invoice.invoiceId),{method:"POST",body:{pin}}),
+          async()=>{
+            if(state.sessionId===currentSession && $("#detail-dialog").open)await refreshSession();
+            if(state.tab==="wallet")await loadWallet();
+            else void refreshNavBadges();
+            showSuccess("Thanh toán thành công","Đã thanh toán "+money(amount)+" bằng ví.",invoice.invoiceId);
+          }),"primary"));
+      }
+      card.append(block);
     }
   }
   if (amountTooSmall && !inProgress) {
@@ -2691,6 +2844,12 @@ async function renderInvoice(target, view, canPay = false, suppliedAttempts, est
     ),
   );
 
+  if (canPay && invoice.status === "PAID" && !invoice.needsReview) {
+    card.append(invoice.serviceScore
+      ? ratingSummary(h,invoice.serviceScore)
+      : button("Đánh giá dịch vụ", () => showSuccess("Đánh giá dịch vụ", "Hóa đơn " + invoice.invoiceId, invoice.invoiceId),
+          "secondary", {"data-rate-invoice":invoice.invoiceId}));
+  }
   target.append(card);
 
   if (!attemptError && attempts.length) {
@@ -3689,6 +3848,40 @@ function setAuthMode(registering) {
 $("#register-toggle").addEventListener("click", () => {
   setAuthMode($("#register-form").hidden);
 });
+(() => {
+  const toggleBtn = $("#quick-login-toggle");
+  const menu = $("#quick-login-menu");
+  if (!toggleBtn || !menu) return;
+  const wrap = toggleBtn.closest(".quick-login-wrap");
+  const setOpen = (open) => {
+    menu.hidden = !open;
+    toggleBtn.setAttribute("aria-expanded", String(open));
+  };
+  toggleBtn.addEventListener("click", (event) => {
+    event.stopPropagation();
+    setOpen(menu.hidden);
+  });
+  menu.addEventListener("click", (event) => {
+    const item = event.target.closest("[data-quick-user]");
+    if (!item) return;
+    if (!$("#register-form").hidden) setAuthMode(false);
+    const form = $("#login-form");
+    $("#login-error").textContent = "";
+    form.elements.identifier.value = item.dataset.quickUser || "";
+    form.elements.password.value = item.dataset.quickPass || "";
+    setOpen(false);
+    form.querySelector('button[type="submit"]')?.focus();
+  });
+  document.addEventListener("click", (event) => {
+    if (!menu.hidden && !wrap?.contains(event.target)) setOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !menu.hidden) {
+      setOpen(false);
+      toggleBtn.focus();
+    }
+  });
+})();
 $("#register-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
@@ -4227,6 +4420,14 @@ $("#gps-qr").addEventListener("click", async () => {
     if (path) void api(path, { method: "POST", body: { cancel: true } }).catch(() => {});
   }
 });
+let locateHideTimer;
+function setMapLocating(active) {
+  const overlay = $("#map-locating-overlay");
+  if (overlay) overlay.hidden = !active;
+  document.querySelectorAll(".map-locate-btn:not(.map-pick-btn)").forEach((btn) => {
+    btn.classList.toggle("is-locating", Boolean(active));
+  });
+}
 $("#locate").addEventListener("click", (event) =>
   runButton(event.currentTarget, async () => {
     $("#notice").hidden = true;
@@ -4237,23 +4438,31 @@ $("#locate").addEventListener("click", (event) =>
         document.featurePolicy?.allowsFeature("geolocation") === false)
       throw new Error("Trang đang bị chặn định vị bởi cấu hình nhúng. Hãy mở app trực tiếp trong trình duyệt.");
 
-    let position;
+    clearTimeout(locateHideTimer);
+    const startedAt = performance.now();
+    setMapLocating(true);
     try {
-      position = await requestDevicePosition();
-    } catch (error) {
-      if (revision !== locationRevision) return;
-      let permission;
-      try { permission = (await navigator.permissions.query({ name: "geolocation" })).state; } catch {}
-      if (error.code === 1) {
-        throw new Error(permission === "granted"
-          ? "Quyền vị trí đã được cấp, nhưng dịch vụ định vị trả về lỗi: " + (error.message || "Không có chi tiết") + ""
-          : "Yêu cầu vị trí bị từ chối. Kiểm tra quyền vị trí của trang và Dịch vụ định vị trong cài đặt thiết bị.");
+      let position;
+      try {
+        position = await requestDevicePosition();
+      } catch (error) {
+        if (revision !== locationRevision) return;
+        let permission;
+        try { permission = (await navigator.permissions.query({ name: "geolocation" })).state; } catch {}
+        if (error.code === 1) {
+          throw new Error(permission === "granted"
+            ? "Quyền vị trí đã được cấp, nhưng dịch vụ định vị trả về lỗi: " + (error.message || "Không có chi tiết") + ""
+            : "Yêu cầu vị trí bị từ chối. Kiểm tra quyền vị trí của trang và Dịch vụ định vị trong cài đặt thiết bị.");
+        }
+        throw new Error(error.code === 3
+          ? "Thiết bị chưa trả về vị trí kịp thời. Hãy kiểm tra Dịch vụ định vị, hoặc chọn trực tiếp trên bản đồ."
+          : "Thiết bị chưa cung cấp được tọa độ. Hãy bật Dịch vụ định vị, hoặc chọn trực tiếp trên bản đồ.");
       }
-      throw new Error(error.code === 3
-        ? "Thiết bị chưa trả về vị trí kịp thời. Hãy kiểm tra Dịch vụ định vị, hoặc chọn trực tiếp trên bản đồ."
-        : "Thiết bị chưa cung cấp được tọa độ. Hãy bật Dịch vụ định vị, hoặc chọn trực tiếp trên bản đồ.");
+      await applyDeviceFix(position, revision);
+    } finally {
+      const remaining = Math.max(0, 1500 - (performance.now() - startedAt));
+      locateHideTimer = setTimeout(() => setMapLocating(false), remaining);
     }
-    await applyDeviceFix(position, revision);
   }),
 );
 async function applyDeviceFix(position, revision, source = "") {
@@ -4346,8 +4555,12 @@ function installCustomSelects() {
     }
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeMenu();
-  });
+    if (e.key === "Escape" && activeMenu) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+    }
+  }, true);
   window.addEventListener("resize", closeMenu);
   window.addEventListener("scroll", (event) => {
     if (activeMenu && !activeMenu.contains(event.target)) closeMenu();
@@ -4355,8 +4568,8 @@ function installCustomSelects() {
 
   function upgradeAll(root = document) {
     for (const select of root.querySelectorAll("select")) {
-      // Native pickers stay in the modal focus scope and handle touch scrolling.
-      if (select.dataset.upgraded || select.closest("dialog") ||
+      // Keep native pickers only for coarse touch pointers and compact fund-actions bars.
+      if (select.dataset.upgraded || select.closest(".fund-actions") ||
           window.matchMedia("(pointer: coarse)").matches) continue;
       select.dataset.upgraded = "1";
       const labelSpan = h("span", { class: "custom-select-value" });
@@ -4383,8 +4596,14 @@ function installCustomSelects() {
         childList: true,
         subtree: true,
       });
+      const hostDialog = trigger.closest("dialog");
+      if (hostDialog && !hostDialog.dataset.selectCloseHook) {
+        hostDialog.dataset.selectCloseHook = "1";
+        hostDialog.addEventListener("close", closeMenu);
+      }
       trigger.addEventListener("click", (e) => {
         e.preventDefault();
+        e.stopPropagation();
         if (activeTrigger === trigger) {
           closeMenu();
           return;
@@ -4413,15 +4632,25 @@ function installCustomSelects() {
           );
           menu.append(item);
         }
-        menu.style.left = `${Math.max(8, rect.left)}px`;
+        // Render inside dialog top-layer when triggered from a modal <dialog>
+        const mountParent = trigger.closest("dialog") || document.body;
+        menu.style.left = "0px";
+        menu.style.top = "0px";
         menu.style.width = `${Math.max(rect.width, 190)}px`;
+        mountParent.append(menu);
+        // Compensate if the dialog creates a containing block (e.g. via transform/filter)
+        const refRect = menu.getBoundingClientRect();
+        const offsetX = refRect.left;
+        const offsetY = refRect.top;
+        menu.style.left = `${Math.max(8, rect.left) - offsetX}px`;
         const spaceBelow = window.innerHeight - rect.bottom - 12;
         if (spaceBelow < 220 && rect.top > spaceBelow) {
-          menu.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+          menu.style.top = "auto";
+          const bottomGap = window.innerHeight - rect.top + 6;
+          menu.style.bottom = `${bottomGap - (window.innerHeight - refRect.bottom)}px`;
         } else {
-          menu.style.top = `${rect.bottom + 6}px`;
+          menu.style.top = `${rect.bottom + 6 - offsetY}px`;
         }
-        document.body.append(menu);
         trigger.setAttribute("aria-expanded", "true");
         trigger.classList.add("is-open");
         activeMenu = menu;
@@ -4468,41 +4697,6 @@ function installPasswordToggles() {
     wrap.append(input, toggleBtn);
   }
 }
-function installHeroVideoLoop() {
-  const vids = [...document.querySelectorAll(".hero-video-stage .hero-vid")];
-  if (vids.length < 2) return;
-  let active = 0;
-  let fading = false;
-  const fadeLead = 0.85;
-  function swap() {
-    if (fading) return;
-    fading = true;
-    const next = 1 - active;
-    vids[next].currentTime = 0;
-    vids[next].play().catch(() => {});
-    vids[next].classList.add("is-active");
-    vids[active].classList.remove("is-active");
-    const prev = active;
-    active = next;
-    setTimeout(() => {
-      vids[prev].pause();
-      vids[prev].currentTime = 0;
-      fading = false;
-    }, 850);
-  }
-  vids.forEach((v, idx) => {
-    v.playbackRate = 0.85;
-    v.addEventListener("timeupdate", () => {
-      if (idx === active && v.duration && v.duration - v.currentTime <= fadeLead) {
-        swap();
-      }
-    });
-    v.addEventListener("ended", () => {
-      if (idx === active) swap();
-    });
-  });
-  vids[0].play().catch(() => {});
-}
 function installCustomDatePickers() {
   let activePopover = null;
   let activeTrigger = null;
@@ -4545,7 +4739,7 @@ function installCustomDatePickers() {
 
   function upgradeDates(root = document) {
     for (const input of root.querySelectorAll('input[type="date"]')) {
-      if (input.dataset.dateUpgraded || input.closest("dialog")) continue;
+      if (input.dataset.dateUpgraded || input.closest("dialog,.fund-actions")) continue;
       input.dataset.dateUpgraded = "1";
       const valSpan = h("span", { class: "custom-date-text" });
       const trigger = h(
@@ -4737,7 +4931,7 @@ const mainSearchPicker = installBookingPicker($("#search-form"), { h, icon, loca
 installCustomSelects();
 installCustomDatePickers();
 installPasswordToggles();
-installHeroVideoLoop();
+
 installLocationSearch();
 
 function showEInvoicePreview(invoice) {
@@ -4955,7 +5149,8 @@ function positionNotifToastStack() {
   const preferredLeft = bellCenter - 58;
   const left = Math.max(12, Math.min(preferredLeft, window.innerWidth - stackWidth - 12));
   const arrowX = Math.max(24, Math.min(stackWidth - 24, bellCenter - left));
-  stack.style.top = `${Math.round(rect.bottom + 12)}px`;
+  const dockBottom = $(".top-dock")?.getBoundingClientRect().bottom || rect.bottom;
+  stack.style.top = `${Math.round(Math.max(rect.bottom, dockBottom) + 12)}px`;
   stack.style.left = `${Math.round(left)}px`;
   stack.style.right = "auto";
   stack.style.setProperty("--bell-arrow-x", `${Math.round(arrowX)}px`);
@@ -4971,6 +5166,7 @@ function ringNotifBell() {
 }
 
 function showFloatingNotif(n) {
+  if(["WALLET_DEBT","WALLET_PAYMENT"].includes(n.kind) && state.tab==="wallet")return;
   const stack = $("#notif-toast-stack");
   if (!stack) return;
   const existing = stack.querySelector(`[data-notif-id="${CSS.escape(String(n.notificationId))}"]`);
@@ -5069,6 +5265,7 @@ function showFloatingNotif(n) {
     ),
     progressBar,
   );
+  if(n.kind==="WALLET_DEBT")toast.dataset.walletDebt="";
   toast.dataset.notifId = String(n.notificationId);
 
   const startTimer = () => {
@@ -5264,13 +5461,51 @@ function renderNotifList() {
       dest?.label || "Xem →",
     );
 
+    const delBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "notif-del-btn",
+        title: "Xóa thông báo",
+        "aria-label": "Xóa thông báo",
+        onclick: async (ev) => {
+          ev.stopPropagation();
+          delBtn.disabled = true;
+          try {
+            await api(`/notifications/${encodeURIComponent(n.notificationId)}/delete`, {
+              method: "POST",
+            });
+            notifItemsCache = notifItemsCache.filter((x) => x.notificationId !== n.notificationId);
+            const badgeEl = $("#notif-badge");
+            if (!n.isRead && badgeEl) {
+              const nextUnread = Math.max(0, notifItemsCache.filter((x) => !x.isRead).length);
+              badgeEl.textContent = nextUnread > 99 ? "99+" : String(nextUnread);
+              badgeEl.hidden = nextUnread === 0;
+            }
+            renderNotifList();
+            void loadNotifications();
+          } catch (err) {
+            delBtn.disabled = false;
+            showError(err);
+          }
+        },
+      },
+      "×",
+    );
+
     return h(
       "div",
       {
         class: `notif-item sev-${n.severity || "INFO"}${n.isRead ? "" : " is-unread"}`,
         onclick: openNotif,
       },
-      h("div", { class: "notif-item-title" }, notificationIcon(n), h("span", {}, n.title)),
+      h(
+        "div",
+        { class: "notif-item-title" },
+        notificationIcon(n),
+        h("span", { class: "notif-title-text" }, n.title),
+        delBtn,
+      ),
       msgEl,
       readMoreBtn,
       h("div", { class: "notif-item-foot" }, h("time", {}, time(n.createdAt)), viewBtn),
@@ -5367,6 +5602,24 @@ window.addEventListener("resize", () => {
 $("#notif-mark-all")?.addEventListener("click", async () => {
   try {
     await api("/notifications/read-all", { method: "POST" });
+    await loadNotifications();
+  } catch (err) {
+    showError(err);
+  }
+});
+$("#notif-clear-all")?.addEventListener("click", async () => {
+  if (!notifItemsCache.length) return;
+  if (!window.confirm("Xóa toàn bộ thông báo của bạn? Thao tác không thể hoàn tác.")) return;
+  try {
+    await api("/notifications/clear", { method: "POST", body: { all: true } });
+    notifItemsCache = [];
+    const badgeEl = $("#notif-badge");
+    if (badgeEl) {
+      badgeEl.textContent = "0";
+      badgeEl.hidden = true;
+    }
+    renderNotifList();
+    notify("Đã xóa tất cả thông báo.", "success");
     await loadNotifications();
   } catch (err) {
     showError(err);
@@ -5624,23 +5877,100 @@ async function viewWalkInQuote(portId, demo=false) {
   }
 }
 
-function syncSearchMode() {
-  const form = $("#search-form"), instant = form.elements.searchMode.value === "NOW";
+let searchModeAnims = [];
+function syncSearchMode(animate = false) {
+  const form = $("#search-form");
+  const instant = form.elements.searchMode.value === "NOW";
+  const shouldAnimate =
+    animate &&
+    typeof form.animate === "function" &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  for (const anim of searchModeAnims) anim.cancel();
+  searchModeAnims = [];
+
+  const dateLabels = ["startAt", "endAt"].map((name) =>
+    form.elements[name].closest("label"),
+  );
+  const keepLabels = [
+    form.elements.connectorType?.closest("label"),
+    form.elements.radiusKm?.closest("label"),
+  ].filter(Boolean);
+  const hint = form.querySelector(".hint");
+
+  const oldHeight = shouldAnimate ? form.offsetHeight : 0;
+  const oldRects = shouldAnimate
+    ? keepLabels.map((el) => el.getBoundingClientRect())
+    : [];
+
   form.classList.toggle("is-instant", instant);
   for (const name of ["startAt", "endAt"]) {
     form.elements[name].closest("label").hidden = instant;
     form.elements[name].disabled = instant;
   }
-  form.querySelector(".hint").hidden = instant;
+  if (hint) hint.hidden = instant;
+
+  if (!shouldAnimate) return;
+  const easing = "cubic-bezier(0.22, 1, 0.36, 1)";
+  const newHeight = form.offsetHeight;
+
+  if (oldHeight > 0 && newHeight > 0 && Math.abs(oldHeight - newHeight) > 1) {
+    const prevOverflow = form.style.overflow;
+    form.style.overflow = "hidden";
+    const hAnim = form.animate(
+      [{ height: `${oldHeight}px` }, { height: `${newHeight}px` }],
+      { duration: 300, easing },
+    );
+    const restore = () => {
+      form.style.overflow = prevOverflow;
+    };
+    hAnim.onfinish = restore;
+    hAnim.oncancel = restore;
+    searchModeAnims.push(hAnim);
+  }
+
+  keepLabels.forEach((el, idx) => {
+    const oldRect = oldRects[idx];
+    const newRect = el.getBoundingClientRect();
+    if (!oldRect || !newRect.width) return;
+    const dx = oldRect.left - newRect.left;
+    const dy = oldRect.top - newRect.top;
+    const sx = oldRect.width / newRect.width;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(sx - 1) < 0.01) return;
+    searchModeAnims.push(
+      el.animate(
+        [
+          { transformOrigin: "left top", transform: `translate(${dx}px, ${dy}px) scaleX(${sx})` },
+          { transformOrigin: "left top", transform: "translate(0, 0) scaleX(1)" },
+        ],
+        { duration: 300, easing },
+      ),
+    );
+  });
+
+  if (!instant) {
+    for (const el of [...dateLabels, hint].filter(Boolean)) {
+      searchModeAnims.push(
+        el.animate(
+          [
+            { opacity: 0, transform: "translateY(8px) scale(0.98)" },
+            { opacity: 1, transform: "translateY(0) scale(1)" },
+          ],
+          { duration: 280, easing },
+        ),
+      );
+    }
+  }
 }
 $("#search-form").elements.searchMode.addEventListener("change", () => {
-  syncSearchMode(); void searchStations();
+  syncSearchMode(true); void searchStations();
 });
-syncSearchMode();
+syncSearchMode(false);
 
 document.querySelectorAll("[data-charge-mode]").forEach(button => {
   button.addEventListener("click", () => {
     const select = document.querySelector('[name="searchMode"]');
+    if (select.value === button.dataset.chargeMode) return;
     select.value = button.dataset.chargeMode;
     document.querySelector(".charge-mode-slider").classList.toggle("is-now", select.value === "NOW");
     document.querySelectorAll("[data-charge-mode]").forEach(b => b.setAttribute("aria-pressed", String(b === button)));
