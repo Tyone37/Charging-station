@@ -25,7 +25,7 @@ export function createRfidHandlers(ops) {
     try {
       const cardRows = await rows(
         c,
-        "SELECT card_hash, customer_id, status, updated_at, disabled_reason FROM iot_card ORDER BY customer_id",
+        "SELECT card_hash, customer_id, status, updated_at, disabled_reason,(SELECT design FROM card_profile WHERE customer_id=iot_card.customer_id) design FROM iot_card ORDER BY customer_id",
       );
       const port = await one(
         c,
@@ -79,7 +79,7 @@ export function createRfidHandlers(ops) {
         }
       }
       return {
-        cards: cardRows.map(cardView),
+        cards: cardRows.map(row=>({...cardView(row),design:row.design || 1})),
         reader,
         pairing,
         serverTime: new Date(now).toISOString(),
@@ -116,6 +116,9 @@ export function createRfidHandlers(ops) {
 
       const now = ops.now();
       const expiresAt = now + 60000;
+      const pending=await one(c,"SELECT * FROM iot_pair WHERE port_id=? FOR UPDATE",[port.port_id]);
+      if(pending?.state==="WAITING" && +new Date(pending.expires_at)>now && pending.customer_id!==customerId)
+        fail(409,"PAIR_PENDING","Đầu đọc đang chờ thẻ của tài khoản khác.");
       await rows(
         c,
         `INSERT INTO iot_pair(port_id, customer_id, mode, state, message, expires_at, updated_at)
@@ -180,6 +183,7 @@ export function createRfidHandlers(ops) {
     return transaction(ops.pool, async (c) => {
       const card = await one(c, "SELECT * FROM iot_card WHERE customer_id=? FOR UPDATE", [customerId]);
       if (!card) fail(404, "CARD_NOT_FOUND", "Tài khoản này chưa có thẻ RFID để vô hiệu hóa.");
+      if(card.status!=="ACTIVE") fail(409,"CARD_CHANGED","Chỉ có thể vô hiệu hóa thẻ đang hoạt động.");
       await rows(
         c,
         "UPDATE iot_card SET status='DISABLED', disabled_reason=?, updated_at=? WHERE customer_id=?",
@@ -211,6 +215,7 @@ export function createRfidHandlers(ops) {
     return transaction(ops.pool, async (c) => {
       const card = await one(c, "SELECT * FROM iot_card WHERE customer_id=? FOR UPDATE", [customerId]);
       if (!card) fail(404, "CARD_NOT_FOUND", "Tài khoản này chưa có thẻ RFID để kích hoạt.");
+      if(card.status!=="DISABLED") fail(409,"CARD_CHANGED","Thẻ này không thể mở bằng quyền quản trị.");
       await rows(
         c,
         "UPDATE iot_card SET status='ACTIVE', disabled_reason=NULL, updated_at=? WHERE customer_id=?",
@@ -261,11 +266,90 @@ export function createRfidHandlers(ops) {
     });
   };
 
-  return { listCards, startPair, cancelPair, disableCard, enableCard, unlinkCard };
+  const resetLostCard = async (actor, body, correlationId) => {
+    requireAdmin(actor);
+    if (!Number.isSafeInteger(body?.lossId) || body.lossId < 1) fail(400, "VALIDATION_ERROR");
+    return transaction(ops.pool, async c => {
+      const loss = await one(c, "SELECT * FROM lost_card WHERE loss_id=? FOR UPDATE", [body.lossId]);
+      if (!loss || body.cardMask !== cardView(loss).cardMask)
+        fail(409, "CARD_CHANGED", "Hồ sơ báo mất đã thay đổi. Hãy làm mới danh sách.");
+      const linked = await one(c, "SELECT * FROM iot_card WHERE card_hash=? FOR UPDATE", [loss.card_hash]);
+      if (linked && (linked.status !== "LOST" || linked.customer_id !== loss.customer_id))
+        fail(409, "CARD_CHANGED", "Thẻ không còn ở trạng thái báo mất.");
+      const id = loss.customer_id;
+      if (id) {
+        const pending = await one(c,
+          "SELECT port_id FROM iot_pair WHERE customer_id=? AND state='WAITING' AND expires_at>? FOR UPDATE",
+          [id, sqlTime(ops.now())]);
+        if (pending) fail(409, "PAIR_PENDING", "Hãy hủy lượt chờ quét trước khi reset thẻ.");
+        const busy = await one(c,
+          "SELECT s.session_id FROM charging_session s JOIN port_hold h ON h.session_id=s.session_id WHERE s.customer_id=? AND s.source_id='esp-demo' LIMIT 1 FOR UPDATE", [id]);
+        if (busy) fail(409, "PORT_BUSY", "Hãy kết thúc phiên sạc RFID trước khi reset thẻ.");
+        await rows(c, "UPDATE card_profile SET request_type=NULL,requested_at=NULL WHERE customer_id=? AND request_type='LOST' AND requested_at=?",
+          [id, sqlTime(loss.reported_at)]);
+      }
+      if (linked) await rows(c, "DELETE FROM iot_card WHERE card_hash=? AND status='LOST'", [loss.card_hash]);
+      await rows(c, "DELETE FROM lost_card WHERE loss_id=?", [body.lossId]);
+      await ops.audit(c, actor.id, "RFID_LOST_RESET", id || "lost-"+body.lossId,
+        {cardMask:body.cardMask, lossId:body.lossId, reportedAt:loss.reported_at}, correlationId || randomUUID());
+      return {ok:true};
+    });
+  };
+
+  return { listCards, resetLostCard, startPair, cancelPair, disableCard, enableCard, unlinkCard };
+}
+
+export async function customerCard(ops,actor,action="read",body={}) {
+  if(actor?.role!=="CUSTOMER") fail(403,"ACCESS_DENIED");
+  const id=actor.id;
+  return transaction(ops.pool,async c=>{
+    const write=action!=="read";
+    const card=await one(c,"SELECT * FROM iot_card WHERE customer_id=?"+(write?" FOR UPDATE":""),[id]);
+    if(write) await rows(c,"INSERT IGNORE INTO card_profile(customer_id) VALUES(?)",[id]);
+    const profile=await one(c,"SELECT * FROM card_profile WHERE customer_id=?"+(write?" FOR UPDATE":""),[id]);
+    const status=card?.status || "NONE";
+    if(!write) return {status,design:profile?.design || 1,request:profile?.request_type || null,
+      ...(card ? cardView(card) : {})};
+    const now=sqlTime(ops.now());
+    if(action==="design"){
+      if(!Number.isInteger(body.design)||body.design<1||body.design>6) fail(400,"VALIDATION_ERROR");
+      await rows(c,"UPDATE card_profile SET design=? WHERE customer_id=?",[body.design,id]);
+    }else if(action==="request"){
+      if(card || profile.request_type) fail(409,"CARD_CHANGED","Đã có thẻ hoặc yêu cầu đang chờ.");
+      await rows(c,"UPDATE card_profile SET request_type='ISSUE',requested_at=? WHERE customer_id=?",[now,id]);
+    }else{
+      const next={
+        activate:{PENDING_ACTIVATION:"ACTIVE"},unlock:{LOCKED:"ACTIVE"},
+        lock:{ACTIVE:"LOCKED"},lost:{ACTIVE:"LOST",LOCKED:"LOST",PENDING_ACTIVATION:"LOST",DISABLED:"LOST"}
+      }[action]?.[status];
+      if(!card || !next || body.cardMask!==cardView(card).cardMask || body.updatedAt!==cardView(card).updatedAt)
+        fail(409,"CARD_CHANGED","Trạng thái thẻ đã thay đổi. Hãy làm mới trang.");
+      if(action==="lost"){
+        await rows(c,"INSERT INTO lost_card(card_hash,reported_at,customer_id) VALUES(?,?,?)",[card.card_hash,now,id]);
+        await rows(c,"UPDATE card_profile SET request_type='LOST',requested_at=? WHERE customer_id=?",[now,id]);
+      }
+      await rows(c,"UPDATE iot_card SET status=?,updated_at=?,disabled_reason=? WHERE customer_id=?",
+        [next,now,next==="LOST"?"Khách báo mất":next==="LOCKED"?"Khách tạm khóa":null,id]);
+    }
+    await ops.audit(c,id,"RFID_"+action.toUpperCase(),id,{previousStatus:status},randomUUID());
+    return {ok:true};
+  });
 }
 
 export function installRfidAdmin(app, ops) {
   const h = createRfidHandlers(ops);
+  app.get("/api/v1/my-card",async(req,res)=>res.json(await customerCard(ops,req.actor)));
+  for(const action of ["request","design","activate","unlock","lock","lost"])
+    app.post("/api/v1/my-card/"+action,async(req,res)=>res.json(await customerCard(ops,req.actor,action,req.body)));
+  app.get("/api/v1/admin/rfid/requests",async(req,res)=>{
+    requireAdmin(req.actor);
+    const items=await rows(ops.pool,"SELECT customer_id AS customerId,request_type AS requestType,requested_at AS requestedAt,design FROM card_profile WHERE request_type IS NOT NULL ORDER BY requested_at");
+    const lost = await rows(ops.pool,"SELECT loss_id AS lossId, customer_id AS customerId, CONCAT('••••',RIGHT(card_hash,6)) AS cardMask, reported_at AS reportedAt FROM lost_card ORDER BY reported_at DESC");
+    res.json({items,lost});
+  });
+  app.post("/api/v1/admin/rfid/reset-lost", async (req,res)=>{
+    res.json(await h.resetLostCard(req.actor,req.body,req.correlationId));
+  });
   app.post("/api/v1/admin/rfid/cards/:customerId/unlink", async (req, res) => {
     const result = await h.unlinkCard(req.actor, req.params.customerId, req.body, req.correlationId);
     res.status(result.status).json(result.body);

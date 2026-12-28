@@ -40,7 +40,8 @@ function makePairConn({ pairRow, cardsByHash = new Map(), cardsByCustomer = new 
         return [{ affectedRows: existing ? 1 : 0 }];
       }
       if (sql.startsWith("INSERT INTO iot_card")) {
-        const row = { card_hash: args[0], customer_id: args[1], tariff_version: args[2], status: "ACTIVE", disabled_reason: null };
+        assert.match(sql,/'PENDING_ACTIVATION'/);
+        const row = { card_hash: args[0], customer_id: args[1], tariff_version: args[2], status: "PENDING_ACTIVATION", disabled_reason: null };
         cardsByHash.set(row.card_hash, row);
         cardsByCustomer.set(row.customer_id, row);
         return [{ affectedRows: 1 }];
@@ -174,7 +175,10 @@ test("exchangeDemo tap-to-pair ASSIGN, REPLACE, and PAIR_CONFLICT while pillar i
   };
   const scan = sequence => exchangeDemo(reader, scanOps, {}, port,
     { type: "RFID_SCAN", value: "11223344", bootId: "b1", sequence }, { fire_open: false }, false, TOKEN);
-  assert.equal((await scan(5)).scanResult, "NO_BOOKING");
+  assert.equal((await scan(5)).scanResult, "DENIED");
+  assert.deepEqual(starts, []);
+  cardsByCustomer.get("cust-3").status="ACTIVE";
+  assert.equal((await scan(8)).scanResult, "NO_BOOKING");
   assert.equal(notices.at(-1).accountId, "cust-3");
   session = { session_id: "old", customer_id: "cust-2", pending_reason: "AWAITING_RFID" };
   assert.equal((await scan(6)).scanResult, "DENIED");

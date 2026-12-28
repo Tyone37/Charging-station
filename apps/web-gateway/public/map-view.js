@@ -583,7 +583,10 @@ function renderWithGoogle(maps, container, stations, onSelectStation, center) {
     showDeviceLocation(true);
   } else {
     if (deviceLocation) showDeviceLocation(false);
-    if (count === 1) {
+    if (deviceLocation?.search && count) {
+      bounds.extend({lat:deviceLocation.latitude,lng:deviceLocation.longitude});
+      gMap.fitBounds(bounds,40);
+    } else if (count === 1) {
       const only = [...gMarkers.values()][0].marker.getPosition();
       gMap.setCenter(only);
       gMap.setZoom(15);
@@ -715,6 +718,7 @@ function renderWithLeafletGoogleTiles(container, stations, onSelectStation, cent
       showDeviceLocation(true);
     } else {
       if (deviceLocation) showDeviceLocation(false);
+      if (deviceLocation?.search) bounds.push([deviceLocation.latitude,deviceLocation.longitude]);
       if (bounds.length === 1) {
         lMap?.setView(bounds[0], 15);
       } else if (bounds.length > 1) {
@@ -833,7 +837,7 @@ function applyManualLocation(latitude, longitude) {
 function showDeviceLocation(recenter = true) {
   if (!deviceLocation) return;
   const { latitude, longitude, accuracy, manual } = deviceLocation;
-  const label = manual
+  const label = deviceLocation.search ? "Điểm tìm kiếm · Kéo để chỉnh vị trí" : manual
     ? "Vị trí bạn đã chọn · Kéo chấm xanh để điều chỉnh"
     : `Vị trí thiết bị · Sai số khoảng ${formatAccuracyText(accuracy)} · Kéo để chỉnh chính xác`;
   const targetZoom = zoomForAccuracy(accuracy, manual);
@@ -928,7 +932,13 @@ window.addEventListener("device-location", ({ detail }) => {
 
 window.addEventListener("search-location-changed", ({ detail }) => {
   shouldFocusDeviceLocation = false;
-  if (detail?.mode === "all") {
+  if (detail?.mode === "search") {
+    const {latitude,longitude}=detail;
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+    deviceLocation={latitude,longitude,accuracy:0,manual:true,search:true};
+    clearTimeout(mapResizeTimer);
+    showDeviceLocation(false);
+  } else if (detail?.mode === "all") {
     deviceLocation = null;
     clearDeviceLocationLayers();
   }
@@ -1533,7 +1543,8 @@ export function mountStatusMap(
       resizeTimer = setTimeout(() => {
         if (destroyed || !map) return;
         map.invalidateSize({ pan: false });
-        if (bounds.length === 1) {
+        if (deviceLocation?.search) bounds.push([deviceLocation.latitude,deviceLocation.longitude]);
+      if (bounds.length === 1) {
           map.setView(bounds[0], 15);
           fitDone = true;
         } else if (bounds.length > 1) {

@@ -121,6 +121,8 @@ export async function migrate(pool) {
       "013-iot-card-status.sql",
       "014-power-plan.sql",
       "015-device-incident.sql",
+      "016-card-service.sql",
+      "017-lost-card-reset.sql",
     ]) {
       const sql = await readFile(
         new URL(`../migrations/${file}`, import.meta.url),

@@ -53,16 +53,18 @@ export async function exchangeDemo(c,ops,events,port,b,record,alarm,token){
        if(receipt.affectedRows){
          const key=hash(b.value);
          const existingByHash=await one(c,"SELECT * FROM iot_card WHERE card_hash=?",[key]);
-         if(existingByHash&&existingByHash.customer_id!==pair.customer_id){
-           await rows(c,"UPDATE iot_pair SET state='CONFLICT',message=?,updated_at=? WHERE port_id=?",["Thẻ này đang gắn cho tài khoản khác. Vui lòng quét thẻ khác.",sqlTime(now),pid]);
+         const lost=await one(c,"SELECT card_hash FROM lost_card WHERE card_hash=? FOR UPDATE",[key]);
+         if(lost||existingByHash){
+           await rows(c,"UPDATE iot_pair SET state='CONFLICT',message=?,updated_at=? WHERE port_id=?",[lost?"Thẻ đã báo mất. Vui lòng dùng thẻ mới.":"Thẻ này đã được cấp. Vui lòng quét thẻ khác.",sqlTime(now),pid]);
            return {...reply,scanResult:"PAIR_CONFLICT",lcdNoticeId:randomUUID(),lcdLine1:"The da duoc dung",lcdLine2:"Chon the khac",lcdTone:"ALERT"};
          }
          const tariff=await ops.currentTariff(c,port.station_id,now);
          await rows(c,"DELETE FROM iot_card WHERE customer_id=?",[pair.customer_id]);
-         await rows(c,"INSERT INTO iot_card(card_hash,customer_id,tariff_version,status,updated_at,disabled_reason) VALUES(?,?,?,'ACTIVE',?,NULL)",[key,pair.customer_id,tariff.tariffVersion,sqlTime(now)]);
+         await rows(c,"INSERT INTO iot_card(card_hash,customer_id,tariff_version,status,updated_at,disabled_reason) VALUES(?,?,?,'PENDING_ACTIVATION',?,NULL)",[key,pair.customer_id,tariff.tariffVersion,sqlTime(now)]);
+         await rows(c,"UPDATE card_profile SET request_type=NULL,requested_at=NULL WHERE customer_id=?",[pair.customer_id]);
          await rows(c,"UPDATE iot_pair SET state='PAIRED',message=?,updated_at=? WHERE port_id=?",["Đã ghép thẻ RFID thành công.",sqlTime(now),pid]);
          await ops.audit(c,"admin","RFID_CARD_PAIRED",pair.customer_id,{portId:pid,mode:pair.mode},randomUUID());
-         await ops.smart.notify(c,{accountId:pair.customer_id,kind:"RFID",title:pair.mode==="REPLACE"?"Thẻ RFID đã được thay đổi":"Đã cấp thẻ RFID mới",message:"Tài khoản của bạn đã được gắn thẻ RFID mới và sẵn sàng sử dụng tại trụ."});
+         await ops.smart.notify(c,{accountId:pair.customer_id,kind:"RFID",title:pair.mode==="REPLACE"?"Thẻ RFID đã được thay đổi":"Đã cấp thẻ RFID mới",message:"Mở Thẻ của tôi và nhập mật khẩu tài khoản để kích hoạt trước khi quét tại trụ."});
          return {...reply,scanResult:"PAIRED",lcdNoticeId:randomUUID(),lcdLine1:"Ghep the OK!",lcdLine2:"Da gan cho khach",lcdTone:"INFO"};
        }
      }
@@ -129,7 +131,7 @@ export async function exchangeDemo(c,ops,events,port,b,record,alarm,token){
    const receipt=await rows(c,"INSERT IGNORE INTO iot_scan VALUES(?)",[hash(b.bootId+":"+b.sequence)]);
    if(receipt.affectedRows){
      const key=hash(b.value);
-     const card=await one(c,"SELECT * FROM iot_card WHERE card_hash=?",[key]);
+     const card=await one(c,"SELECT * FROM iot_card WHERE card_hash=? FOR UPDATE",[key]);
      if(card&&card.status&&card.status!=="ACTIVE"){
        return {
          ...reply,
