@@ -19,7 +19,7 @@ import { maintenance } from "./p2/maintenance.js?v=5";
 import { collections } from "./p2/collections.js";
 import { audit } from "./p2/audit.js";
 import { reconcileAttempt } from "./p2/reconciliation.js";
-import { analytics } from "./p2/analytics.js?v=14";
+import { analytics } from "./p2/analytics.js?v=18";
 import { ratings, ratingForm, ratingSummary } from "./p2/ratings.js?v=4";
 import { renderStationsMap, focusStationOnMap, stationPhotoUrl, directionsUrl, formatDistance, showNearestRoute, clearDrivingRoute } from "./map-view.js?v=status7";
 import { renderPagination } from "./pagination.js";

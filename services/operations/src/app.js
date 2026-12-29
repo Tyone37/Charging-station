@@ -25,6 +25,30 @@ export function createApp(
   management.workers = new Workers(ops, events, { env, fetchImpl });
   const smart = new SmartFeatures(ops);
   ops.smart = smart;
+  ops.revenue = async (actor, stationIds, from, to, buckets) => {
+    if (!stationIds.length) return new Map();
+    try {
+      const response = await fetchImpl((env.BILLING_URL || "http://billing:8081")+"/internal/v1/collections/revenue", {
+        method:"POST",
+        headers:{"Content-Type":"application/json","X-Internal-Key":env.INTERNAL_KEY,
+          "X-Service-Name":"operations","X-Account-Id":actor.id,"X-Role":actor.role},
+        body:JSON.stringify({stationIds,from,to,buckets}),signal:AbortSignal.timeout(5000)
+      });
+      if (!response.ok) throw Error();
+      const result = new Map();
+      const scope = new Set(stationIds);
+      for (const row of await response.json()) {
+        if (!scope.has(row.stationId) || result.has(row.stationId) ||
+            !Array.isArray(row.buckets) || row.buckets.length !== buckets ||
+            ![row.paid,row.debt,row.billed,...row.buckets].every(n=>/^\d+$/.test(n) && Number.isSafeInteger(Number(n))))
+          throw Error();
+        result.set(row.stationId,row);
+      }
+      return result;
+    } catch {
+      fail(503,"BILLING_UNAVAILABLE","Chưa lấy được số thực thu từ Billing. Vui lòng thử lại.");
+    }
+  };
   ops.debtCheck = async (id) => {
     try {
       const r = await fetchImpl((env.BILLING_URL || "http://billing:8081")+"/internal/v1/wallet/debt", {

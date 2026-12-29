@@ -138,4 +138,38 @@ class CollectionsTest extends P2TestSupport {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.totalVnd").value("0"));
   }
+
+  @Test
+  void revenueUsesReceiptsAndKeepsUnpaidInvoicesOutOfEveryBucket() {
+    String station = "revenue-" + scope;
+    Instant start = Instant.parse("2026-12-04T01:00:00Z");
+    paid("200", station, start);
+    paid("300", station, start.plusSeconds(3600));
+    paid("400", station, start.plusSeconds(7200));
+    paid("999", station + "-other", start);
+    attempt(invoice("500000", station));
+    var result = collections.revenue(List.of(station), start.toEpochMilli(),
+        start.plusSeconds(7200).toEpochMilli(), 2).get(0);
+    assertEquals("900", result.get("paid"));
+    assertEquals("500000", result.get("debt"));
+    assertEquals("500900", result.get("billed"));
+    assertEquals(List.of("200", "300"), result.get("buckets"));
+    assertEquals(1L, result.get("unpaidCount"));
+  }
+
+  @Test
+  void detailsIsolateStationsAndSeparateReceiptsFromDebt() {
+    String station = "details-" + scope;
+    String receipt = paid("350",station,Instant.parse("2026-12-04T01:00:00Z"));
+    String debt = invoice("900",station);
+    invoice("700",station+"-other");
+    var paid = (List<?>) collections.details(station,"actual",0).get("items");
+    var unpaid = (List<?>) collections.details(station,"debt",0).get("items");
+    assertEquals(1,paid.size());
+    assertEquals(1,unpaid.size());
+    assertEquals(receipt,((Map<?,?>) paid.get(0)).get("invoiceId"));
+    assertEquals(debt,((Map<?,?>) unpaid.get(0)).get("invoiceId"));
+    assertEquals(2,((List<?>)collections.details(station,"billed",0).get("items")).size());
+    assertEquals(List.of(),collections.details(station,"billed",1).get("items"));
+  }
 }
