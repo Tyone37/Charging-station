@@ -16,6 +16,13 @@ export function createPool(env = process.env) {
     supportBigNumbers: true,
     bigNumberStrings: true,
     multipleStatements: false,
+    ...(env.DB_SSL === "true"
+      ? {
+          ssl: env.DB_CA_CERT
+            ? { ca: env.DB_CA_CERT.replace(/\\n/g, "\n"), rejectUnauthorized: true }
+            : { rejectUnauthorized: false },
+        }
+      : {}),
   });
 }
 export async function transaction(pool, fn) {

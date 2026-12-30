@@ -16,6 +16,13 @@ export async function createStore(env = process.env) {
     supportBigNumbers: true,
     bigNumberStrings: true,
     allowPublicKeyRetrieval: env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === "true",
+    ...(env.DB_SSL === "true"
+      ? {
+          ssl: env.DB_CA_CERT
+            ? { ca: env.DB_CA_CERT.replace(/\\n/g, "\n"), rejectUnauthorized: true }
+            : { rejectUnauthorized: false },
+        }
+      : {}),
   });
   try {
     await pool.query(
